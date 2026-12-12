@@ -6,7 +6,7 @@
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek-Harness-5b6bff?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-339933?style=flat-square)](package.json)
-[![DSH](https://img.shields.io/badge/DSH-0.1.7--rc.1_to_0.2.3--alpha.2-4D6BFE?style=flat-square)](#兼容性与安全)
+[![DSH](https://img.shields.io/badge/DSH-0.1.7--rc.1_to_0.3.x-4D6BFE?style=flat-square)](#兼容性与安全)
 [![release](https://img.shields.io/github/v/release/keyblues/dsh-fofatoto?style=flat-square)](https://github.com/keyblues/dsh-fofatoto/releases)
 
 > Check FOFA quota, search assets, and export results to CSV, JSON, or TXT in DeepSeek Harness (DSH). Save your API key on the plugin page.
@@ -31,7 +31,7 @@
 ```text
 plugin_manager install_bundle  target: dsh-fofatoto
 # 或固定版本
-plugin_manager install_bundle  target: dsh-fofatoto@0.1.7
+plugin_manager install_bundle  target: dsh-fofatoto@0.1.8
 ```
 
 ### 从 GitHub Release 安装（离线、固定版本）
@@ -162,7 +162,7 @@ npx npm@latest trust github dsh-fofatoto \
 
 ## 兼容性与安全
 
-- 插件要求 Node.js ≥ 20。DSH 兼容范围为 `>=0.1.7-rc.1 <=0.2.3-alpha.2`，由 `engines.dsh` 声明。
+- 插件要求 Node.js ≥ 20。DSH 兼容范围为 `>=0.1.7-rc.1 <0.4.0-0`，由 `engines.dsh` 声明。
 - API Key 只存在本机（凭据库/环境变量/你的 fofatoto 配置），不写日志、不回显、不随工具结果返回。
 - 插件路由与插件页同源并要求自定义请求头，跨站页面无法静默改写 Key；导出文件落在会话工作区内，文件名做了目录穿越过滤。
 - 额度保护：`maxExportRows` 上限 + `fofa_account` 前置检查；`fofa_export` 并发不安全（同时多次导出会互相抢额度）。
