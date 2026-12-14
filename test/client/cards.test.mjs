@@ -127,8 +127,7 @@ async function loadClient({ modules } = {}) {
   });
   assert.deepEqual(app.inject, ['slots', 'locale']);
 
-  app.apply({
-    modules,
+  const declared = {
     effect: (body) => { disposers.push(body()); },
     locale: {
       bind: () => (k) => k,
@@ -138,7 +137,22 @@ async function loadClient({ modules } = {}) {
       inject: (_n, cb) => cb(),
       register: (options, component) => { registrations.push({ options, component }); return () => {}; },
     },
+  };
+  // Cordis mixes `get` into every context; services reach it only through that
+  // accessor. Any other undeclared property trips the inject guard exactly as it
+  // does in the browser, which is what activation must never do.
+  declared.get = (name) => (name === 'modules' ? modules : undefined);
+  const ctx = new Proxy(declared, {
+    get(target, prop) {
+      if (typeof prop === 'string' && !(prop in target)) {
+        throw new Error(`cannot get property "${prop}" without inject`);
+      }
+      return Reflect.get(target, prop);
+    },
+    has(target, prop) { return Reflect.has(target, prop); },
   });
+
+  app.apply(ctx);
 
   function dispose() {
     while (disposers.length) disposers.pop()();
@@ -167,6 +181,11 @@ test('client: DSH 0.3 owns the stylesheet and older clients clean up their style
   assert.equal(style.textContent, css);
   legacy.dispose();
   assert.equal(legacy.styles.size, 0);
+
+  // A client without the `modules` service keeps the plugin-owned style element
+  // instead of failing activation.
+  const unprovided = await loadClient();
+  assert.equal(unprovided.styles.size, 1);
 });
 
 test('client: a DSH connection rejection replaces the settings form without echoing response text', async (t) => {

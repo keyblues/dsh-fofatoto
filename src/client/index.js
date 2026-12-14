@@ -41,9 +41,16 @@ export function apply(ctx) {
     translate = fallbackTranslate;
   }
 
-  // DSH 0.3's renderer reads meta().stylesheets from active module records.
-  // Only older clients need a style element owned by the plugin itself.
-  if (typeof ctx.modules?.activeRecords !== 'function') {
+  // DSH 0.3 publishes the client module loader as the `modules` service and its
+  // renderer installs the stylesheets this bundle registers through `meta()`.
+  // `ctx.get` reads a service without declaring it required, while reading
+  // `ctx.modules` directly trips the Cordis inject guard and fails activation on a
+  // client that does not provide it. `in` never throws on the context proxy, so a
+  // client without the accessor is probed safely.
+  const readService = 'get' in ctx ? ctx.get : undefined;
+  const modules = typeof readService === 'function' ? readService.call(ctx, 'modules') : undefined;
+  // Only clients without the module loader need a style element owned by the plugin.
+  if (typeof modules?.activeRecords !== 'function') {
     ctx.effect(() => {
       const tag = document.createElement('style');
       tag.dataset.plugin = NS;
