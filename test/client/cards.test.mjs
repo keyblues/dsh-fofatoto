@@ -1,0 +1,392 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+
+import { TOOL_NAMES } from '../../src/shared/constants.js';
+
+function makeReact() {
+  let cells = [];
+  let cursor = 0;
+  return {
+    begin() {
+      cursor = 0;
+    },
+    reset() {
+      cells = [];
+      cursor = 0;
+    },
+    createElement(type, props, ...children) {
+      return {
+        type,
+        props: {
+          ...(props ?? {}),
+          children: children.length === 0 ? undefined : children.length === 1 ? children[0] : children,
+        },
+      };
+    },
+    useState(initial) {
+      const idx = cursor++;
+      if (cells[idx] === undefined) cells[idx] = initial;
+      return [
+        cells[idx],
+        (next) => {
+          cells[idx] = typeof next === 'function' ? next(cells[idx]) : next;
+        },
+      ];
+    },
+    useMemo: (fn) => fn(),
+    useRef(val) {
+      const idx = cursor++;
+      if (cells[idx] === undefined) cells[idx] = { current: val };
+      return cells[idx];
+    },
+    useCallback: (fn) => fn,
+    useEffect: () => {},
+  };
+}
+
+function walk(node, visit) {
+  if (node === null || node === undefined || typeof node === 'boolean') return;
+  if (Array.isArray(node)) {
+    for (const c of node) walk(c, visit);
+    return;
+  }
+  if (typeof node !== 'object') return;
+  visit(node);
+  walk(node.props?.children, visit);
+}
+
+function find(tree, predicate) {
+  let hit = null;
+  walk(tree, (n) => {
+    if (hit === null && predicate(n)) hit = n;
+  });
+  return hit;
+}
+
+function byClass(tree, name) {
+  const hits = [];
+  walk(tree, (n) => {
+    const cls = n.props?.className;
+    if (typeof cls === 'string' && cls.split(' ').includes(name)) hits.push(n);
+  });
+  return hits;
+}
+
+function textsOf(node) {
+  if (node === null || node === undefined || typeof node === 'boolean') return [];
+  if (typeof node === 'string' || typeof node === 'number') return [String(node)];
+  if (Array.isArray(node)) return node.flatMap(textsOf);
+  if (typeof node === 'object') return textsOf(node.props?.children);
+  return [];
+}
+
+function makeDisclosure() {
+  let expanded = false;
+  return () => ({ expanded, toggle: () => { expanded = !expanded; } });
+}
+
+function mount(react, card, props, withOwner = true) {
+  const useDisclosure = makeDisclosure();
+  const view = withOwner ? { ...props, useDisclosure } : { ...props };
+  react.reset();
+  react.begin();
+  const collapsed = card(view);
+  return {
+    collapsed,
+    expanded() {
+      const head = find(collapsed, (n) => n.props?.['data-disclosure-row'] !== undefined);
+      assert.ok(head, 'disclosure row exists');
+      head.props.onClick();
+      react.begin();
+      return card(view);
+    },
+  };
+}
+
+async function loadClient() {
+  const react = makeReact();
+  const registrations = [];
+  const dictionaries = [];
+  let definition;
+
+  globalThis.window = { __ModuleLoader__: { load: (loaded) => { definition = loaded; } } };
+  globalThis.document = {
+    documentElement: { lang: 'zh' },
+    head: { appendChild: () => {} },
+    createElement: () => ({ dataset: {}, remove: () => {} }),
+  };
+
+  await import(`../../client.js?t=${Date.now()}_${Math.random()}`);
+  assert.equal(definition.id, 'dsh-fofatoto');
+  const app = definition.factory((name) => {
+    if (name === 'react') return react;
+    throw new Error(`unexpected require ${name}`);
+  });
+  assert.deepEqual(app.inject, ['slots', 'locale']);
+
+  app.apply({
+    effect: (body) => { body(); return () => {}; },
+    locale: {
+      bind: () => (k) => k,
+      register: (ns, dict) => { dictionaries.push({ ns, dict }); return () => {}; },
+    },
+    slots: {
+      inject: (_n, cb) => cb(),
+      register: (options, component) => { registrations.push({ options, component }); return () => {}; },
+    },
+  });
+
+  return { registrations, dictionaries, react };
+}
+
+test('client: registers SettingsCard and all 5 keyed tool.call.toolview slots', async () => {
+  const { registrations, dictionaries } = await loadClient();
+  const configSlot = registrations.filter((r) => r.options.name === 'plugins.bundle.config');
+  assert.equal(configSlot.length, 1);
+  assert.equal(configSlot[0].options.key, 'dsh-fofatoto');
+
+  const toolviews = registrations.filter((r) => r.options.name === 'tool.call.toolview');
+  assert.deepEqual(toolviews.map((r) => r.options.key), TOOL_NAMES);
+  assert.equal(dictionaries[0].ns, 'dsh-fofatoto');
+});
+
+test('client: SettingsCard handles multi-profile state, inline confirmation, test receipt, and upstream link', async (t) => {
+  const { registrations, react } = await loadClient();
+  const card = registrations.find((r) => r.options.name === 'plugins.bundle.config').component;
+  const initialState = {
+    ok: true,
+    editable: true,
+    activeProfile: 'default',
+    profiles: [
+      { id: 'default', name: '默认源', baseUrl: 'https://fofa.info', configured: true, source: 'credential', hint: '••••1234', capabilities: { host: 'auto', stats: 'auto' }, active: true },
+    ],
+    policy: { defaultPreset: 'minimal', defaultFields: 'host,ip', maxCollectRows: 50000, maxCollectSeconds: 240, rateLimitSeconds: 5, cacheTtlSeconds: 120, allowFullHistory: false, allowHighTierFields: false, outputDir: '' },
+  };
+  const testReply = {
+    ok: true,
+    latencyMs: 120,
+    account: { type: 'relay', valid: true, membershipName: '月卡', todayRemaining: 99, remainApiQuery: 100, expiration: '2026-12-25' },
+    capabilities: { host: 'unsupported', stats: 'unsupported', pageLock: 1 },
+  };
+  const queue = [initialState, testReply, { ...initialState, profiles: [{ ...initialState.profiles[0], configured: false, source: 'none', hint: '' }] }];
+  const mockedFetch = t.mock.method(globalThis, 'fetch', async () => Response.json(queue.shift()));
+  const effects = [];
+  react.useEffect = (fn) => effects.push(fn);
+
+  const render = () => { react.begin(); return card({ view: 'page' }); };
+  render();
+  effects[0]();
+  await new Promise((r) => setTimeout(r, 10));
+
+  const tree = render();
+  const link = find(tree, (n) => n.type === 'a');
+  assert.equal(link.props.href, 'https://github.com/keyblues/fofatoto');
+
+  // Test connection -> shows receipt card and passes draft capabilities + creatingNew
+  const testBtn = find(tree, (n) => n.type === 'button' && textsOf(n).includes('测试连接'));
+  testBtn.props.onClick();
+  await new Promise((r) => setTimeout(r, 10));
+  const testReqBody = JSON.parse(mockedFetch.mock.calls[1].arguments[1].body);
+  assert.deepEqual(testReqBody.capabilities, { host: 'auto', stats: 'auto' });
+  assert.equal(testReqBody.creatingNew, false);
+
+  const afterTest = render();
+  assert.ok(byClass(afterTest, 'fft_receiptCard').length === 1);
+  assert.match(textsOf(afterTest).join(' '), /120 ms/);
+
+  // Toggle Advanced Policy -> shows maxCollectSeconds & defaultFields controls
+  const advBtn = find(afterTest, (n) => n.type === 'button' && n.props?.className === 'fft_advancedToggle');
+  assert.ok(advBtn, 'advanced policy toggle renders');
+  advBtn.props.onClick();
+  const advTree = render();
+  const advTexts = textsOf(advTree).join(' ');
+  assert.match(advTexts, /时间预算/);
+  assert.ok(textsOf(advTree).includes('默认字段'));
+  assert.ok(find(advTree, (n) => n.type === 'input' && n.props?.value === 'host,ip'));
+  assert.ok(find(advTree, (n) => n.type === 'input' && n.props?.value === 240));
+
+  // Clear key triggers inline confirmation instead of window.confirm
+  const clearBtn = find(advTree, (n) => n.type === 'button' && textsOf(n).includes('清除 Key'));
+  clearBtn.props.onClick();
+  const confirmTree = render();
+  const confirmBtn = find(confirmTree, (n) => n.type === 'button' && textsOf(n).includes('确认执行'));
+  assert.ok(confirmBtn, 'inline confirm button renders');
+  confirmBtn.props.onClick();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(mockedFetch.mock.callCount(), 3);
+});
+
+test('client: all 5 tool cards render collapsed/expanded states, shimmer, F-point alert, and local transform badge', async () => {
+  const { registrations, react } = await loadClient();
+  const card = registrations.find((r) => r.options.name === 'tool.call.toolview').component;
+
+  // 1. fofa_query with localStats, rowCount vs preview count, F-point warning badge, multi-profile badge, & dynamic columns
+  const qMounted = mount(react, card, {
+    toolName: 'fofa_query',
+    phase: 'result',
+    block: {
+      isError: false,
+      meta: {
+        kind: 'query',
+        profile: { id: 'default', name: 'dan', multiProfile: true },
+        query: 'domain="example.com"',
+        total: 120,
+        size: 100,
+        fields: 'host,ip,port',
+        cached: true,
+        fpointTripped: true,
+        warnings: ['同一层级混用了 && 与 ||，建议用括号明确运算优先级。'],
+        costReceipt: { reportedConsumedFpoint: 3 },
+        localStats: { uniqueIps: 1, topPorts: [{ name: '443', count: 1 }], topProtocols: [{ name: 'https', count: 1 }] },
+        rowCount: 100,
+        rows: [{ host: 'a.example.com', ip: '1.2.3.4', port: '443' }],
+      },
+      content: [{ type: 'text', text: 'Full formatted result stored at /tmp/spill' }],
+    },
+  });
+  assert.match(textsOf(qMounted.collapsed).join(' '), /\[dan\] domain="example\.com"/);
+  const qTree = qMounted.expanded();
+  assert.ok(byClass(qTree, 'fft_table').length === 1);
+  const qTexts = textsOf(qTree).join(' ');
+  assert.match(qTexts, /dan/);
+  assert.match(qTexts, /缓存命中/);
+  assert.match(qTexts, /完整结果已落盘/);
+  assert.match(qTexts, /100 \(预览 1\)/);
+  assert.match(qTexts, /⚠ 3 F-pt/);
+  assert.match(qTexts, /建议用括号/);
+  assert.equal(/\b0 F-pt\b/.test(qTexts), false);
+
+  // 2. fofa_scout stats & host (multi-profile account tag)
+  const sMounted = mount(react, card, {
+    toolName: 'fofa_scout',
+    phase: 'result',
+    block: {
+      isError: false,
+      meta: { kind: 'scout', mode: 'stats', profile: { id: 'profile-3', name: 'mingxing', multiProfile: true }, usedFallback: true, fallbackReason: '404', total: 8, aggs: { port: [{ name: '443', count: 8 }] } },
+    },
+  });
+  assert.match(textsOf(sMounted.collapsed).join(' '), /\[mingxing\] stats/);
+  const sTree = sMounted.expanded();
+  assert.ok(byClass(sTree, 'fft_barGroup').length === 1);
+  assert.match(textsOf(sTree).join(' '), /账号: mingxing/);
+
+  // 3. fofa_collect with fpointTripped + transform badge + multi-profile badge
+  const cMounted = mount(react, card, {
+    toolName: 'fofa_collect',
+    phase: 'result',
+    block: {
+      isError: false,
+      meta: {
+        kind: 'collect',
+        action: 'transform',
+        profile: { id: 'default', name: 'dan', multiProfile: true },
+        jobId: 'job_1',
+        path: '/tmp/out.txt',
+        format: 'txt',
+        query: 'port=443',
+        total: 10,
+        written: 5,
+        stoppedReason: 'fpoint-guard',
+        fpointTripped: true,
+        durationMs: 12,
+      },
+    },
+    openFile: () => {},
+  });
+  assert.match(textsOf(cMounted.collapsed).join(' '), /\[dan\] port=443/);
+  const cTree = cMounted.expanded();
+  assert.match(textsOf(cTree).join(' '), /0 额度本地加工/);
+  assert.match(textsOf(cTree).join(' '), /消耗了 F 点/);
+  assert.match(textsOf(cTree).join(' '), /dan \(default\)/);
+
+  // 4. fofa_status & fofa_icon & running shimmer
+  const stTree = mount(react, card, {
+    toolName: 'fofa_status',
+    phase: 'result',
+    block: {
+      isError: false,
+      meta: {
+        kind: 'status',
+        httpStatus: 200,
+        source: 'credential',
+        profile: { id: 'default', name: '默认源' },
+        account: { type: 'standard', valid: true, todayRemaining: 10 },
+        capabilities: { host: 'supported', stats: 'unsupported' },
+        datasetTotal: 7,
+        datasets: Array.from({ length: 5 }, (_, i) => ({ jobId: `job_${i}`, written: 10, format: 'jsonl', query: 'port=80' })),
+      },
+    },
+  }).expanded();
+  assert.ok(byClass(stTree, 'fft_metricStrip').length === 1);
+  assert.match(textsOf(stTree).join(' '), /工作区数据集 \(7\)/);
+  assert.match(textsOf(stTree).join(' '), /\+2 more/);
+
+  const iconTree = mount(react, card, {
+    toolName: 'fofa_icon',
+    phase: 'result',
+    block: { isError: false, meta: { kind: 'icon', iconHash: '-123', md5: 'abc', bytes: 64, sourceType: 'hash', source: '-123', query: 'icon_hash="-123"' } },
+  }).expanded();
+  assert.match(textsOf(iconTree).join(' '), /icon_hash="-123"/);
+
+  // Running shimmer mirrors text and includes explicit profile prefix
+  const running = mount(react, card, {
+    toolName: 'fofa_query',
+    phase: 'running',
+    block: { call: { argsRaw: '{"query":"port=443","profile":"mingxing"}' } },
+  }, false).collapsed;
+  const shimmerTexts = [];
+  walk(running, (n) => {
+    if (n.props?.['data-shimmer-text'] !== undefined) shimmerTexts.push(n.props['data-shimmer-text']);
+  });
+  assert.equal(shimmerTexts[0], 'FOFA 检索');
+  assert.equal(shimmerTexts[1], '[mingxing] port=443');
+});
+
+test('client: stylesheet uses DSH host theme tokens only', async () => {
+  const css = await readFile(new URL('../../src/client/styles.css', import.meta.url), 'utf8');
+  assert.equal(/#[0-9a-f]{3,8}|rgba?\(/iu.test(css), false, 'CSS should not hardcode hex or rgb colors');
+});
+
+test('client: legacy clipboard fallback only reports a successful copy', async (t) => {
+  const { registrations, react } = await loadClient();
+  const card = registrations.find((r) => r.options.name === 'tool.call.toolview').component;
+  const props = {
+    toolName: 'fofa_icon',
+    phase: 'result',
+    block: { meta: { kind: 'icon', query: 'icon_hash="42"', iconHash: '42', sourceType: 'hash', source: '42' } },
+    useDisclosure: () => ({ expanded: true, toggle: () => {} }),
+  };
+  const render = () => { react.begin(); return card(props); };
+  const clipboard = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+  t.after(() => {
+    if (clipboard) Object.defineProperty(globalThis, 'navigator', clipboard);
+    else delete globalThis.navigator;
+  });
+
+  const button = () => byClass(render(), 'fft_copyBtn')[0];
+  button().props.onClick();
+  assert.deepEqual(textsOf(button()), ['复制语句']);
+
+  let fallbackSuccess = false;
+  let removed = 0;
+  let inserted;
+  document.body = { appendChild: (area) => { inserted = area; } };
+  document.createElement = () => ({
+    style: {}, select() {}, setAttribute() {},
+    remove: () => { removed += 1; },
+  });
+  document.execCommand = (command) => {
+    assert.equal(command, 'copy');
+    assert.equal(inserted.value, props.block.meta.query);
+    assert.equal(inserted.readOnly, true);
+    return fallbackSuccess;
+  };
+  button().props.onClick();
+  assert.deepEqual(textsOf(button()), ['复制语句']);
+  fallbackSuccess = true;
+  button().props.onClick();
+  assert.deepEqual(textsOf(button()), ['已复制']);
+  assert.equal(removed, 2);
+});

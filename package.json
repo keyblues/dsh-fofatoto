@@ -1,7 +1,7 @@
 {
   "name": "dsh-fofatoto",
-  "version": "0.1.8",
-  "description": "FOFA quota, search, and export for DeepSeek Harness. 支持 FOFA 额度查询、检索与导出的 DSH 插件。",
+  "version": "1.0.0",
+  "description": "Zero-F-point FOFA recon workbench (status, scout, query, cursor collect, local transform, icon hash) for DeepSeek Harness agents. 零 F 点消耗的 DSH Agent FOFA 测绘工作台。",
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -30,8 +30,10 @@
     "dsh": ">=0.1.7-rc.1 <0.4.0-0"
   },
   "scripts": {
-    "test": "node --test",
-    "prepublishOnly": "node --test"
+    "build:client": "node scripts/build-client.mjs",
+    "check:client": "node scripts/build-client.mjs --check",
+    "test": "node scripts/build-client.mjs --check && node --test",
+    "prepublishOnly": "npm test"
   },
   "type": "module",
   "exports": {
@@ -43,9 +45,11 @@
   "files": [
     "index.js",
     "client.js",
+    "src/",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
+    "docs/readme-cover.jpg",
     "LICENSE",
     "README.md"
   ],

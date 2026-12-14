@@ -1,0 +1,277 @@
+/* dsh-fofatoto v1.0 stylesheet — strictly uses DSH host theme tokens (--dsw-*, --dsh-*, --ds-*) */
+
+.fft_summary { color: var(--dsw-alias-label-secondary); font-size: inherit; }
+.fft_card { display: grid; gap: 10px; max-width: 100%; }
+.fft_cardHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.fft_cardTitle { font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary); }
+
+.fft_profileBar { display: flex; flex-wrap: wrap; gap: 6px; }
+.fft_profileTab {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: var(--dsw-radius-sm);
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.fft_profileTab[data-selected=true] {
+  border-color: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.fft_addProfileTab { border-style: dashed; }
+.fft_activeDot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-success-primary); }
+
+.fft_statusRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.fft_activeLabel { font-size: 11px; color: var(--dsw-alias-state-success-primary); }
+.fft_linkBtn { background: none; border: none; padding: 0; color: var(--dsw-alias-brand-primary); font: inherit; font-size: 12px; cursor: pointer; }
+.fft_linkBtn:hover { text-decoration: underline; }
+
+.fft_chip {
+  box-sizing: border-box; border-radius: 999px;
+  color: var(--dsw-alias-label-tertiary); background: var(--dsw-alias-interactive-bg-hover);
+  white-space: nowrap; font-size: 11px; line-height: 18px; padding: 1px 8px; border: none; justify-self: start;
+}
+.fft_chip[data-tone=ok] { color: var(--dsw-alias-state-success-primary); }
+.fft_chip[data-tone=error] { color: var(--dsw-alias-state-error-primary); }
+
+.fft_formGrid { display: grid; gap: 8px; }
+.fft_field { display: grid; gap: 5px; }
+.fft_fieldLabelRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fft_fieldLabel { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
+.fft_subLabel { color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; }
+.fft_presetChip {
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px;
+  background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary);
+  font: inherit; font-size: 11px; padding: 1px 8px; cursor: pointer;
+}
+.fft_presetChip:hover:enabled { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-brand-primary); }
+
+.fft_inputWrap { position: relative; display: flex; align-items: center; }
+.fft_input, .fft_select {
+  box-sizing: border-box; width: 100%; border-radius: var(--dsw-radius-sm);
+  border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 20px; padding: 6px 10px;
+}
+.fft_inputWithBtn { padding-right: 52px; }
+.fft_inlineToggle {
+  position: absolute; right: 6px; border: none; background: transparent;
+  color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 11px; cursor: pointer; padding: 2px 6px;
+}
+.fft_inlineToggle:hover { color: var(--dsw-alias-label-primary); }
+.fft_input:focus, .fft_select:focus { outline: none; border-color: var(--dsw-alias-brand-primary); }
+.fft_input::placeholder { color: var(--dsw-alias-label-tertiary); }
+.fft_input:disabled, .fft_select:disabled { opacity: .6; }
+
+.fft_relayBox {
+  display: grid; gap: 8px; padding: 8px 10px;
+  border-radius: var(--dsw-radius-sm); border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-markdown-code-block);
+}
+.fft_twoCol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+
+.fft_actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.fft_confirmGroup { display: inline-flex; align-items: center; gap: 6px; }
+.fft_button {
+  box-sizing: border-box; border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-interactive-bg-hover);
+  border: none; cursor: pointer; font: inherit; font-size: 12px; line-height: 18px; padding: 5px 12px;
+}
+.fft_button:hover:enabled { color: var(--dsw-alias-label-primary); }
+.fft_button:disabled { cursor: default; opacity: .5; }
+.fft_primary { color: var(--dsw-alias-label-primary); font-weight: 500; }
+.fft_danger { color: var(--dsw-alias-state-error-primary); }
+
+.fft_notice { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); word-break: break-word; }
+.fft_notice[data-tone=ok] { color: var(--dsw-alias-state-success-primary); }
+.fft_notice[data-tone=error] { color: var(--dsw-alias-state-error-primary); }
+.fft_warnText { margin: 0; font-size: 11px; color: var(--dsw-alias-state-warn-primary); }
+
+.fft_receiptCard {
+  display: grid; gap: 8px; padding: 10px 12px;
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-markdown-code-block);
+}
+.fft_receiptHead { display: flex; align-items: center; justify-content: space-between; }
+.fft_receiptLatency { font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+
+.fft_advancedWrap { border-top: 1px solid var(--dsw-alias-border-l2); padding-top: 8px; display: grid; gap: 8px; }
+.fft_advancedToggle {
+  justify-self: start; border: none; background: transparent; padding: 0;
+  color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; cursor: pointer;
+}
+.fft_advancedToggle:hover { color: var(--dsw-alias-label-primary); }
+.fft_advancedBody { display: grid; gap: 8px; }
+.fft_checkRow { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+
+.fft_hint { color: var(--dsw-alias-label-tertiary); margin: 0; font-size: 11px; line-height: 1.6; }
+.fft_link { color: var(--dsw-alias-brand-primary); text-decoration: none; justify-self: start; }
+.fft_link:hover { text-decoration: underline; }
+
+/* Conversation tool cards (DSH ToolRow / DisclosureRow contract) */
+.fft_root { display: flex; flex-direction: column; }
+.fft_visuallyHidden { clip: rect(0 0 0 0); white-space: nowrap; width: 1px; height: 1px; position: absolute; overflow: hidden; }
+.fft_disclosure { display: flex; flex-direction: column; width: 100%; min-width: 0; }
+.fft_headRow { display: flex; align-items: center; min-width: 0; }
+.fft_row {
+  flex: 1 1 auto; position: relative; overflow: hidden; display: flex; align-items: center;
+  height: calc(24px + var(--dsh-content-font-delta, 0px)); min-width: 0;
+  color: var(--dsw-alias-label-tertiary); transition: color .1s ease;
+}
+.fft_row[data-expandable] { cursor: pointer; }
+.fft_row:hover { color: var(--dsw-alias-label-secondary); }
+.fft_leading {
+  position: relative; flex: none;
+  width: calc(16px + var(--dsh-content-font-delta, 0px));
+  height: calc(16px + var(--dsh-content-font-delta, 0px));
+  display: inline-flex; align-items: center; justify-content: center;
+  margin-right: 6px; padding: 0; border: none; background: none; color: inherit;
+}
+.fft_leading svg:not([data-state]) {
+  width: calc(14px + var(--dsh-content-font-delta, 0px));
+  height: calc(14px + var(--dsh-content-font-delta, 0px));
+}
+.fft_iconIdle { display: inline-flex; opacity: 1; transition: opacity .1s ease; }
+.fft_chevronHover { position: absolute; inset: 0; margin: auto; opacity: 0; transition: opacity .1s ease; }
+.fft_row:hover .fft_iconIdle { opacity: 0; }
+.fft_row:hover .fft_chevronHover { opacity: 1; }
+.fft_headTitle {
+  flex: none; font-weight: 400;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px)); color: inherit;
+}
+.fft_sep { background: var(--dsw-alias-label-caption); border-radius: 1px; flex: none; display: block; width: 2px; height: 2px; margin: 0 8px; }
+.fft_headSummary {
+  text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px)); flex: auto; overflow: hidden;
+}
+.fft_headSuffix {
+  white-space: nowrap; font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px)); flex: none; margin-left: 4px;
+}
+.fft_errorSummary { color: var(--dsw-alias-state-error-primary); }
+
+.fft_shimmer { position: relative; display: inline-grid; width: max-content; max-width: 100%; min-width: 0; vertical-align: top; color: inherit; }
+.fft_shimmerContent { display: flex; align-items: center; min-width: 0; }
+.fft_shimmerText { color: inherit; }
+.fft_shimmerText[data-shimmer-text]:after { content: attr(data-shimmer-text); }
+.fft_shimmerDecoration { position: absolute; inset: 0; overflow: clip; pointer-events: none; user-select: none; }
+.fft_shimmerSweep {
+  position: absolute; inset: 0; overflow: hidden; color: var(--dsw-alias-label-shimmer);
+  mask-image: linear-gradient(105deg, transparent 0%, black 40% 60%, transparent 100%);
+  transform: translate(-100%); animation: fft-sweep 1.5s steps(48, end) .3s infinite;
+}
+.fft_shimmerSweep * { color: inherit !important; }
+.fft_shimmerSweep [data-shimmer-decoration] { background: currentColor; }
+.fft_shimmerHighlight { width: 100%; height: 100%; transform: translate(100%); animation: fft-highlight 1.5s steps(48, end) .3s infinite; }
+@keyframes fft-sweep { 0% { transform: translate(-100%); } 66.6667%, to { transform: translate(100%); } }
+@keyframes fft-highlight { 0% { transform: translate(100%); } 66.6667%, to { transform: translate(-100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .fft_row { transition: none; }
+  .fft_shimmerDecoration { display: none; }
+  .fft_shimmerSweep, .fft_shimmerHighlight { animation: none; }
+}
+
+.fft_bodyWrap { flex-direction: column; display: flex; }
+.fft_detailsCard {
+  border: .5px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-markdown-code-block); color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13); margin: 4px 0 4px 4px; overflow: hidden;
+}
+.fft_detailsList { max-height: none; margin: 0; padding: 0; list-style: none; overflow: visible; }
+.fft_detailsItem { margin: 0; padding: 10px 14px; display: grid; gap: 6px; }
+.fft_detailsItem + .fft_detailsItem { border-top: .5px solid var(--dsw-alias-border-l2); }
+.fft_detailsHeading { flex-wrap: wrap; align-items: center; gap: 8px; display: flex; }
+.fft_detailsText { white-space: pre-wrap; overflow-wrap: anywhere; flex: 1; min-width: 0; }
+.fft_detailsSubtitle { color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; font-size: 12px; }
+.fft_detailsDescription { color: var(--dsw-alias-label-caption); white-space: pre-wrap; overflow-wrap: anywhere; }
+.fft_detailsFields { margin: 0; }
+.fft_detailsField { grid-template-columns: 6em minmax(0, 1fr); gap: 12px; display: grid; }
+.fft_detailsField + .fft_detailsField { margin-top: 4px; }
+.fft_detailsField dt { color: var(--dsw-alias-label-caption); }
+.fft_detailsField dd { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.fft_detailsBadge { color: var(--dsw-alias-label-caption); flex: none; align-items: center; gap: 5px; font-size: 12px; display: inline-flex; }
+.fft_detailsBadge:before { content: ""; background: currentColor; border-radius: 50%; width: 5px; height: 5px; }
+.fft_detailsBadge[data-tone=info] { color: var(--dsw-alias-state-business-primary); }
+.fft_detailsBadge[data-tone=success] { color: var(--dsw-alias-state-success-primary); }
+.fft_detailsBadge[data-tone=warning] { color: var(--dsw-alias-state-warn-primary); }
+.fft_detailsBadge[data-tone=error] { color: var(--dsw-alias-state-error-primary); }
+.fft_detailsPath { min-width: 0; color: inherit; font: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer; background: 0 0; border: none; flex: 1; padding: 0; }
+.fft_detailsPath:hover { text-decoration: underline; }
+.fft_detailsPath:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 3px; }
+
+.fft_badgePill {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px;
+  font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-interactive-bg-hover); border: .5px solid var(--dsw-alias-border-l2);
+}
+.fft_badgePill[data-tone=accent] { color: var(--dsw-alias-brand-primary); }
+
+.fft_metricStrip { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 6px; }
+.fft_metricCell {
+  padding: 6px 8px; border-radius: var(--dsw-radius-sm);
+  border: .5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base);
+  display: grid; gap: 2px;
+}
+.fft_metricLabel { font-size: 11px; color: var(--dsw-alias-label-caption); }
+.fft_metricValue { font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+
+.fft_toolbarRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.fft_toolbarActions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fft_queryBadge { color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; font-size: 12px; }
+.fft_copyBtn {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: var(--dsw-radius-sm);
+  border: .5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; cursor: pointer;
+}
+.fft_copyBtn:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-brand-primary); }
+.fft_statsInline { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+.fft_fptWarn { color: var(--dsw-alias-state-error-primary); font-weight: 500; }
+
+.fft_chartsGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.fft_barGroup { display: grid; gap: 4px; }
+.fft_barGroupTitle { font-size: 11px; color: var(--dsw-alias-label-caption); text-transform: uppercase; }
+.fft_barList { display: grid; gap: 4px; }
+.fft_barRow { display: grid; grid-template-columns: minmax(48px, 88px) 1fr auto; align-items: center; gap: 6px; font-size: 11px; }
+.fft_barLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); }
+.fft_barTrack { height: 6px; border-radius: 999px; background: var(--dsw-alias-interactive-bg-hover); overflow: hidden; }
+.fft_barFill { height: 100%; border-radius: 999px; background: var(--dsw-alias-brand-primary); }
+.fft_barCount { color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+
+.fft_filterInput {
+  box-sizing: border-box; width: 100%; border-radius: var(--dsw-radius-sm);
+  border: .5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; padding: 4px 8px;
+}
+.fft_filterInput:focus { outline: none; border-color: var(--dsw-alias-brand-primary); }
+.fft_tableWrap { overflow-x: auto; max-width: 100%; border: .5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-sm); }
+.fft_table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.fft_table th, .fft_table td { text-align: left; padding: 5px 8px; border-bottom: .5px solid var(--dsw-alias-border-l2); white-space: nowrap; }
+.fft_table th { color: var(--dsw-alias-label-caption); font-weight: 500; background: var(--dsw-alias-bg-base); }
+.fft_table tr:last-child td { border-bottom: none; }
+
+.fft_chipsRow { display: flex; flex-wrap: wrap; gap: 5px; }
+.fft_portChip {
+  padding: 1px 7px; border-radius: var(--dsw-radius-sm); font-size: 11px;
+  background: var(--dsw-alias-bg-base); border: .5px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-primary);
+}
+.fft_datasetMini { display: flex; gap: 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); flex-wrap: wrap; }
+
+.fft_progressWrap { display: flex; align-items: center; gap: 8px; }
+.fft_progressBar { flex: 1; height: 6px; border-radius: 999px; background: var(--dsw-alias-interactive-bg-hover); overflow: hidden; }
+.fft_progressFill { height: 100%; border-radius: 999px; background: var(--dsw-alias-state-success-primary); }
+.fft_progressText { font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+
+.fft_ioCard {
+  border: .5px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-markdown-code-block); font: var(--dsw-font-markdown-code-block-small);
+  flex-direction: column; margin: 4px 0 4px 4px; display: flex;
+}
+.fft_ioSection { grid-template-columns: max-content 1fr; align-items: baseline; column-gap: 14px; max-height: 150px; padding: 12px 16px; display: grid; overflow-y: auto; }
+.fft_ioLabel { color: var(--dsw-alias-label-caption); align-self: start; position: sticky; top: 0; }
+.fft_ioText { white-space: pre-wrap; word-break: break-word; min-width: 0; color: var(--dsw-alias-label-secondary); }
+.fft_ioText[data-error] { color: var(--dsw-alias-state-error-primary); }
+.fft_mono { font-family: var(--ds-font-family-code); }
+.fft_note { white-space: pre-wrap; overflow-wrap: anywhere; font: var(--dsw-font-xs-13); color: var(--dsw-alias-label-tertiary); margin: 4px 0 4px 4px; }
+.fft_note[data-tone=warn] { color: var(--dsw-alias-state-warn-primary); }

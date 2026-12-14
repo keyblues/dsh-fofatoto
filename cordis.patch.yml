@@ -1,17 +1,29 @@
-# 在插件页设置接口地址并将 API Key 保存到 Harness 凭据库。
-# 可在 profile 的 cordis.patch.yml 中按 id 覆盖配置。各项说明见 README.md。
+# 在插件页管理配置源并将 API Key 保存到 Harness 凭据库。
+# 也可在 profile 的 cordis.patch.yml 中按 id: fofatoto 覆盖配置。
 - insert:
     - id: fofatoto
       name: 'dsh-fofatoto'
       config:
-        baseUrl: https://fofa.info
-        credentialRef: FOFA_API_KEY
-        apiKeyEnv: FOFA_KEY
-        timeoutMs: 45000
-        retries: 2
-        defaultFields: host,ip,port,protocol,domain,title
-        outputDir: ''
-        maxExportRows: 50000
-        maxExportSeconds: 240
-        rateLimitSeconds: 5
-        fofatotoConfigPath: ''
+        activeProfile: default
+        profiles:
+          - id: default
+            name: 默认源
+            baseUrl: https://fofa.info
+            credentialRef: FOFA_API_KEY
+            apiKeyEnv: FOFA_KEY
+            fofatotoConfigPath: ''
+            capabilities:
+              host: auto
+              stats: auto
+        policy:
+          defaultPreset: minimal
+          defaultFields: host,ip,port,protocol,title
+          outputDir: ''
+          maxCollectRows: 50000
+          maxCollectSeconds: 240
+          rateLimitSeconds: 5
+          timeoutMs: 45000
+          retries: 2
+          cacheTtlSeconds: 120
+          allowFullHistory: false
+          allowHighTierFields: false

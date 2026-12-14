@@ -1,172 +1,103 @@
+![dsh-fofatoto · Zero-F-Point FOFA Recon Workbench for DeepSeek Harness](docs/readme-cover.jpg)
+
 # dsh-fofatoto
 
-[![npm version](https://img.shields.io/npm/v/dsh-fofatoto?style=flat-square)](https://www.npmjs.com/package/dsh-fofatoto)
-[![npm downloads](https://img.shields.io/npm/dw/dsh-fofatoto?style=flat-square)](https://www.npmjs.com/package/dsh-fofatoto)
-[![DSH Plugin](https://img.shields.io/badge/DSH-Plugin-4c6ef5?style=flat-square)](#)
-[![DeepSeek Harness](https://img.shields.io/badge/DeepSeek-Harness-5b6bff?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
-[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D20-339933?style=flat-square)](package.json)
-[![DSH](https://img.shields.io/badge/DSH-0.1.7--rc.1_to_0.3.x-4D6BFE?style=flat-square)](#兼容性与安全)
-[![release](https://img.shields.io/github/v/release/keyblues/dsh-fofatoto?style=flat-square)](https://github.com/keyblues/dsh-fofatoto/releases)
+[![npm 版本](https://img.shields.io/npm/v/dsh-fofatoto?style=flat-square)](https://www.npmjs.com/package/dsh-fofatoto)
+[![GitHub 发布版](https://img.shields.io/github/v/release/keyblues/dsh-fofatoto?style=flat-square)](https://github.com/keyblues/dsh-fofatoto/releases)
+[![GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square)](LICENSE)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-2ea44f?style=flat-square)](package.json)
+[![DSH](https://img.shields.io/badge/DSH-0.1.7--rc.1_to_0.3.x-4D6BFE?style=flat-square)](package.json)
 
-> Check FOFA quota, search assets, and export results to CSV, JSON, or TXT in DeepSeek Harness (DSH). Save your API key on the plugin page.
+**dsh-fofatoto 是专为 DeepSeek Harness（DSH）Agent 打造的零 F 点消耗 FOFA 空间测绘工作台插件。**
+内置「侦察 (`fofa_scout`) → 检索 (`fofa_query`) → 游标采集 (`fofa_collect`) → 本地二次加工 (`transform`)」完整闭环，同时提供纯本地 `icon_hash` 计算 (`fofa_icon`) 与多配置源控制中心。
 
-在 DSH 中查询 FOFA 额度、检索资产和导出结果。查询逻辑移植自 [fofatoto](https://github.com/keyblues/fofatoto)。
+---
 
-## 特性
+## 核心设计原则：架构级 0 F 点保障
 
-- **三个原生 Agent 工具**：`fofa_account` 查额度、`fofa_search` 单页检索、`fofa_export` 全量落盘，由 Agent 直接调用
-- **全量导出**：`before="时间"` 游标深翻页（可超 1 万条）、按 host 去重、批次限速；每批**写完即 fsync**，中断不丢已拉数据，可凭 `appendTo` 断点续拉
-- **专用对话卡片**：三个工具各有一张默认收起的卡片（账号配额 / 语句 + 命中数 / 语句 + 行数），行头与详情卡沿用 DSH 内置工具卡样式与主题 token
-- **插件页配置 Key（推荐）**：卡片写入 Harness 凭据库，不回显；也兼容直接读本机 fofatoto 的 `config.json` 复用 Key
-- **额度保护**：`maxExportRows` 上限、时间预算 `maxExportSeconds`、深翻页批次间隔，避免误拉爆额度
-- **零 npm 依赖**：只用 Node 内置模块（`fetch`、`fs/promises`、`node:test`），无依赖、无构建步骤
+根据 FOFA 官方 API 计费规则与实测验证，插件在传输层与策略层设置四道不可绕过的硬防线：
 
-## 安装
+1. **硬锁 `page=1`，物理封禁官方深翻页**：全插件绝不调用 `/api/v1/search/next`，`/api/v1/search/all` 底层写死 `page=1`，工具入参不暴露 `page`。
+2. **`(${query}) && before="..."` 时间游标深拉**：大批量采集仅使用 `before` 时间游标配合 `page=1` 分批拉取；自动补全外层括号保护 `||` 逻辑优先级，并内置游标停滞检测。
+3. **官方离散 VIP 门禁 + 中转站自适应探测**：
+   - 官方账号先核验离散 `vip_level`（准确识别 `vip_level=22` 教育账户等同个人版）：仅个人版及以上放行 `/api/v1/host/{host}`，仅专业版及以上放行 `/api/v1/search/stats`；不达标自动本地拦截或回退至 `page=1` 本地聚合，绝不越级触发 F 点消耗。
+   - 第三方中转站支持按源配置 `host` / `stats` 为 `auto`（自动探测，遇 404 缓存降级）/ `enabled` / `disabled`，兼容可用这两类接口的中转站，也不在不支持的中转站上反复撞错。
+   - 全量历史 (`full=true`) 与高阶重字段 (`body` / `icon` / `fidv2` / `structinfo`) 默认锁定禁用，按需在高级策略开启。
+4. **运行时 F 点熔断器（F-Point Tripwire）**：每次响应实时核验 `consumed_fpoint`；一旦检测到大于 0，立即保存已落盘数据与断点并中止后续批次。
 
-### 从 npm 安装（推荐）
+---
 
-已发布到 npm：[`dsh-fofatoto`](https://www.npmjs.com/package/dsh-fofatoto)。
+## Agent 测绘工作流
 
-```text
-plugin_manager install_bundle  target: dsh-fofatoto
-# 或固定版本
-plugin_manager install_bundle  target: dsh-fofatoto@0.1.8
+```mermaid
+flowchart LR
+    S["fofa_status<br/>查额度与能力门禁"] --> I["fofa_icon<br/>0额度算 icon_hash"]
+    S --> C["fofa_scout<br/>count / stats / host 侦察"]
+    I --> Q["fofa_query<br/>page=1 + TTL缓存 + 本地统计"]
+    C --> Q
+    C --> D["fofa_collect start<br/>before 游标 + 原子断点"]
+    Q --> D
+    D -->|中断/限速| R["fofa_collect resume<br/>凭 jobId 零重复续拉"]
+    D -->|追问筛选/转格式| T["fofa_collect transform<br/>0额度本地加工"]
 ```
 
-### 从 GitHub Release 安装（离线、固定版本）
+---
 
-从 [Releases](https://github.com/keyblues/dsh-fofatoto/releases) 下载 `dsh-fofatoto-<version>.tgz`，在插件管理器里填该文件的绝对路径，或：
+## Agent 工具矩阵
 
-```text
-plugin_manager install_bundle  target: <下载的 .tgz 绝对路径>
+| 工具 | 核心用途 | 额度与 F 点消耗 |
+| :--- | :--- | :--- |
+| `fofa_status` | 查看激活配置源、额度、会员能力门禁及工作区已有数据集作业 | **0 额度、0 F 点** |
+| `fofa_scout` | `count`（单/批量摸底）、`stats`（聚合统计，不支持时自动回退本地样本统计）、`host`（单主机端口指纹画像） | 基础查询/聚合额度、**0 F 点** |
+| `fofa_query` | 单页资产检索（硬锁 `page=1`），内置字段预设 (`minimal`/`web`/`infra`/`cert`/`fingerprint`)、本地语法与字段校验、TTL 缓存、纯本地分布计算 | 缓存命中 **0 额度**；实时查 1 次、**0 F 点** |
+| `fofa_collect` | `start`（单条或 `{}` 批量采集为 `jsonl`/`csv`/`json`/`txt`，真正按 `dedupBy` 去重且不污染输出列）、`resume`（凭 `jobId` 零重复续拉）、`transform`（本地筛选/去重/统计/转格式）、`list` | `start`/`resume` 恒锁 `page=1`；`transform`/`list` **0 额度、0 F 点** |
+| `fofa_icon` | MurmurHash3 计算网站 favicon 或本地图标的 `icon_hash`（含 SSRF 校验，拒绝内网与云元数据地址） | **100% 本地计算、0 额度** |
+
+---
+
+## 安装与配置
+
+- **运行要求**：Node.js ≥ 20，零第三方 npm 依赖，兼容 DSH `>=0.1.7-rc.1 <0.4.0-0`（含 `0.3.x`），由 `engines.dsh` 声明。
+- **在 DSH Web 安装**：侧栏「插件」→「添加插件」→ 输入 `dsh-fofatoto`。
+- **CLI 安装**：
+
+```sh
+dsh plugin --profile web add dsh-fofatoto
 ```
 
-### 从 GitHub 仓库安装
+### 多配置源与策略控制中心
 
-1. 打开侧边栏「插件」页；
-2. 点右上角「添加插件」→「安装第三方插件」；
-3. 在「包名或地址」里输入本仓库地址 `https://github.com/keyblues/dsh-fofatoto`；
-4. 安装完成后进入插件详情页，在配置卡片里粘贴 FOFA API Key（写入 Harness 凭据库）；
-5. 工具随插件自动注册：`fofa_account` / `fofa_search` / `fofa_export`。
+启用插件后，在 DSH 插件详情页可直接管理多套配置源（如「官方账号」与多个「中转站」）：
+- **安全凭证**：Key 加密写入 Harness 凭据库，支持显示/隐藏切换与原位二次确认清除。
+- **中转站能力开关**：按源设置 `host` / `stats` 策略（自动探测 / 启用 / 禁用）与自定义账号校验模板。
+- **连接测试回执卡**：一键实测账号类型、会员等级、剩余额度、延迟与端点支持情况。
+- **高级策略面板**：直接在页面调整默认预设、单次采集上限、时间预算、批间等待、缓存 TTL、是否放开 `full` 历史查询等，无需手动编辑 YAML（高级用户仍可在 profile 的 `cordis.patch.yml` 中按行 ID `fofatoto` 覆盖，见 [默认配置](cordis.patch.yml)）。
 
-要求：Node.js ≥ 20（DSH 内置即可）。更新已安装插件后需要重启 DSH，运行中的进程不会重新加载已修改的 Host 模块。
+---
 
-## 工具
+## 对话示例
 
-### `fofa_account` — 查额度（不耗额度）
+> 先用 `fofa_status` 看下当前账号可用能力和额度，再用 `fofa_scout` 统计 `domain="example.com"` 的端口和协议分布。随后把资产按 IP 去重采集为 JSONL，并从里面本地筛选出 443 端口的 URL 单独保存一份 TXT。
 
-无参数。返回账户类型（官方 / 中转站）、Key 是否有效、今日剩余、剩余查询、到期时间、首次使用、Key 来源。测绘前先调它。
+Agent 将依次完成：
+1. 查清状态与门禁（`fofa_status`）
+2. 摸清分布（`fofa_scout`）
+3. 游标采集落盘（`fofa_collect action="start"`）
+4. **0 额度本地提取 443 端口 URL**（`fofa_collect action="transform"`）
 
-### `fofa_search` — 单页检索（1 次额度/调用）
+---
 
-| 参数 | 说明 |
-| --- | --- |
-| `query` | 必填，FOFA 语句，如 `domain="a.com" && port="443"` |
-| `size` | 返回条数 1–10000，默认 50 |
-| `page` | 页码，默认 1（深翻页不稳定，全量请用 export） |
-| `fields` | 逗号分隔字段，默认 `host,ip,port,protocol,domain,title`；支持本地拼接的 `url` |
-| `full` | 是否 full 数据（含一年前），默认 false |
+## 开发与测试
 
-返回匹配总数、本页行（对象数组）与 IP 去重数。
-
-### `fofa_export` — 全量落盘（按批次数耗额度，增量写盘）
-
-| 参数 | 说明 |
-| --- | --- |
-| `query` | 多目标可用 `\|\|` 合并；续拉时可省略（沿用元数据） |
-| `limit` | 最多拉取条数，默认 1000；`0` 表示按总数（受 `maxExportRows` 保护）；续拉时表示本次新增条数 |
-| `format` | `csv`（默认）/ `json` / `txt` |
-| `fields` | 同上，`url` 会自动拼好 |
-| `dedup` | 去重字段，默认按导出字段；常用 `url`、`ip`、`ip,host`、`domain` |
-| `fill` | 拉取比例 (0,1]，默认 1；总量极大时用 0.8 省额度 |
-| `fileName` | 输出文件名（不含目录），缺省 `fofa_results_<时间戳>` |
-| `appendTo` | **断点续拉**：传上次返回的 `path`，从保存的游标继续追加到同一文件（JSON 不支持） |
-| `full` | 是否 full 数据 |
-
-行为：先 `size=1` 查总数 → 按 `before="时间"` 游标分页（每批 ≤ 1 万，批间隔默认 5s）→ 按 host 去重 → 写入 **`<会话工作区>/fofa-output/`**（可配 `outputDir`），重名自动加 `_1`、`_2`。每批结果写完即 `fsync`，文件旁边有 `<文件>.meta.json` 侧车记录格式/字段/游标，供续拉使用。
-
-**超时与中断保护**：每批立即落盘；`maxExportSeconds`（默认 240s）到点在批次之间主动收尾，返回 `partial: true`、`stoppedReason: "time-budget"` 与 `nextBefore` 游标，已拉到的行完整保留；中途 HTTP 失败但已有数据时返回 `partial: true`、`stoppedReason: "upstream-error"`。成功但零结果保留空文件与 meta（`stoppedReason: "empty"`）；硬失败且一行未写则删文件报错。列顺序固定为「请求字段 + 去重字段」，CSV 带 UTF-8 BOM、JSON 用 `[]` 闭合、TXT 按 `ip`/`domain`/`url` 自动选模式。
-
-## 输出格式与对话卡片
-
-三个工具的 `output.render` 都返回 **「一行中文摘要 + 紧凑 JSON」**：摘要行让模型快速定位结果，JSON 与 `output.schema` 一一对应（`additionalProperties: false`）。结果过大时 Harness 会把模型可见内容 spill 落盘，`presentationMeta` 另外持久化一份有界卡片事实，卡片仍能回放配置、条数与预览。
-
-Web 端在 `tool.call.toolview` 注册三张专用卡片（默认收起、点击行头展开）：行头是工具字形 + 标题 + 摘要 + 统计后缀，展开体是官方样式的详情卡（语句、条数、字段、文件路径与统计，或账号配额与有效期）。运行中标题做扫光，失败显示错误摘要，用户停止显示「已停止」；旧日志里的纯 JSON 结果也能正常回放。
-
-## 配置项
-
-配置项都在 `cordis.patch.yml` 的 `config` 里（或 profile 里按 `id: fofatoto` 覆盖），全部可选：
-
-| 键 | 默认 | 说明 |
-| --- | --- | --- |
-| `baseUrl` | `https://fofa.info` | 默认使用 FOFA 官方 API，可在插件页修改 |
-| `credentialRef` | `FOFA_API_KEY` | Harness 凭据库引用名 |
-| `apiKeyEnv` | `FOFA_KEY` | 环境变量名（兜底） |
-| `apiKey` | 空 | 直接写 Key（优先级最高，不推荐） |
-| `timeoutMs` | 45000 | 单次 HTTP 超时 |
-| `retries` | 2 | 单次请求重试次数 1–4 |
-| `defaultFields` | `host,ip,port,protocol,domain,title` | 默认字段（不含 `server`） |
-| `outputDir` | 空 | 空 = `<工作区>/fofa-output` |
-| `maxExportRows` | 50000 | 单次导出条数上限 |
-| `maxExportSeconds` | 240 | 单次导出时间预算（秒，5–540） |
-| `rateLimitSeconds` | 5 | 深翻页批次间隔 |
-| `fofatotoConfigPath` | 空 | 指向本机 fofatoto 的 `config.json`，未配置 Key 时复用其中 `key` |
-
-**Key 解析顺序**：`config.apiKey` → 凭据库 `FOFA_API_KEY` → 环境变量 `FOFA_KEY` → `fofatotoConfigPath` 的 `config.json`。推荐在「插件」页粘贴 Key 保存（只显示尾号）。
-
-已保存的 `baseUrl` 优先于默认值。使用中转站时，在插件页填写其接口地址。插件会按域名选择账号接口，已知中转站见 `RELAY_INFO_APIS`。
-
-> Loader 行 ID 为 `fofatoto`，包名为 `dsh-fofatoto`。
-
-## 与资产收集流程对接
-
-对应 `asset-collection` skill 第②阶段：
-
-```text
-fofa_account                        看今日剩余，规划查询数
-  → fofa_search domain="…"          看总量/样本，验证语句
-  → fofa_export                     落盘 CSV（--full --dedup url 等价参数都在）
-  → fofa_icon 的位置改为：fofatoto --icon <url> → icon_hash="…" → fofa_search
+```sh
+npm run build:client   # 从 src/shared + src/client 确定性构建单文件 client.js
+npm test               # 校验 client.js 同步并运行全部单元/集成/UI 测试
 ```
 
-## 本地开发与测试
+推送与 `package.json` 版本一致的 `v*` 标签后，[发布工作流](.github/workflows/publish.yml) 将自动运行测试并发布至 npm（Trusted Publishing）和 GitHub Releases。
 
-```powershell
-node --check index.js
-node --check client.js
-node --test test/            # 单元测试；live 用例需 FOFA_TEST_KEY，默认 skip
-```
-
-在 DSH 里用 `plugin_manager install_bundle` 指向本目录可做 link 安装（开发调试用）。
-
-## 发布与 GitHub 联动
-
-发布到 npm 走 GitHub 联动：`.github/workflows/publish.yml` 在推送 `v*` tag 时用 OIDC（npm Trusted Publishing）执行 `npm publish --provenance`，已发布过的版本会自动跳过发布、只补 Release 资产，避免重复发布报错。
-
-首次发布是在包还不存在时手动做的（此时无法配置 Trusted Publishing）：
-
-```bash
-npm login
-npm publish --access public     # prepublishOnly 会先跑 node --test
-```
-
-包在 npm 上存在后，用 `npm trust github` 配置仓库与 workflow：
-
-```bash
-npx npm@latest trust github dsh-fofatoto \
-  --repo keyblues/dsh-fofatoto --file publish.yml --allow-publish
-```
-
-之后每次发版只需：`npm version patch|minor|major && git push --follow-tags`。
-
-## 兼容性与安全
-
-- 插件要求 Node.js ≥ 20。DSH 兼容范围为 `>=0.1.7-rc.1 <0.4.0-0`，由 `engines.dsh` 声明。
-- API Key 只存在本机（凭据库/环境变量/你的 fofatoto 配置），不写日志、不回显、不随工具结果返回。
-- 插件路由与插件页同源并要求自定义请求头，跨站页面无法静默改写 Key；导出文件落在会话工作区内，文件名做了目录穿越过滤。
-- 额度保护：`maxExportRows` 上限 + `fofa_account` 前置检查；`fofa_export` 并发不安全（同时多次导出会互相抢额度）。
+---
 
 ## 许可
 
-GPL-3.0-or-later。查询语义移植自同样以 GPL-3.0 发布的 [fofatoto](https://github.com/keyblues/fofatoto)（同一作者）。
+本项目采用 [GPL-3.0-or-later](LICENSE)，核心理念与算法源自 [fofatoto](https://github.com/keyblues/fofatoto)。
