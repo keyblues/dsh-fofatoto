@@ -11,8 +11,9 @@ export function asText(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-export async function requestJson(path, body) {
+export async function requestJson(path, body, signal) {
   const request = {
+    signal,
     cache: 'no-store',
     mode: 'same-origin',
     credentials: 'same-origin',

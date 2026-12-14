@@ -934,8 +934,9 @@ __def("client/api", (exports, __req) => {
     return typeof value === 'string' ? value.trim() : '';
   }
 
-  async function requestJson(path, body) {
+  async function requestJson(path, body, signal) {
     const request = {
+      signal,
       cache: 'no-store',
       mode: 'same-origin',
       credentials: 'same-origin',
@@ -1255,6 +1256,10 @@ __def("client/settings/SettingsCard", (exports, __req) => {
     }, []);
 
     const syncFormFromState = React.useCallback((nextState, targetId) => {
+      // A credential draft must never survive rebinding the form to a saved endpoint.
+      resetKeyDraft();
+      setConfirmKind('');
+      setTestResult(null);
       const profiles = Array.isArray(nextState?.profiles) ? nextState.profiles : [];
       const pick = profiles.find((p) => p.id === targetId)
         ?? profiles.find((p) => p.id === nextState?.activeProfile)
@@ -1271,25 +1276,26 @@ __def("client/settings/SettingsCard", (exports, __req) => {
       if (nextState?.policy) {
         setPolicyDraft({ ...nextState.policy });
       }
-    }, []);
+    }, [resetKeyDraft]);
 
     React.useEffect(() => {
-      let active = true;
+      const controller = new AbortController();
+      const { signal } = controller;
       mounted.current = true;
-      void requestJson(ROUTE_STATE).then(
+      void requestJson(ROUTE_STATE, undefined, signal).then(
         (payload) => {
-          if (!active || !mounted.current) return;
+          if (signal.aborted) return;
           setState(payload);
           syncFormFromState(payload, payload.activeProfile);
           setPhase('ready');
         },
         (error) => {
-          if (active && mounted.current) setPhase(accessErrorKey(error) ?? 'error');
+          if (!signal.aborted) setPhase(accessErrorKey(error) ?? 'error');
         },
       );
       return () => {
-        active = false;
         mounted.current = false;
+        controller.abort();
       };
     }, [syncFormFromState]);
 
@@ -1390,7 +1396,6 @@ __def("client/settings/SettingsCard", (exports, __req) => {
       };
       if (keyClean !== '') body.apiKey = keyClean;
       void runAction('save', ROUTE_PROFILE, body, (res) => {
-        resetKeyDraft();
         const targetId = creatingNew ? res.activeProfile : viewedProfile?.id || res.activeProfile;
         syncFormFromState(res, targetId);
         return res.reconfigApplied === false ? t('settings.endpointSavedRestart') : t('settings.saved');
@@ -1427,7 +1432,6 @@ __def("client/settings/SettingsCard", (exports, __req) => {
       if (!canClearKey) return;
       setConfirmKind('');
       void runAction('clear', ROUTE_PROFILE, { action: 'clearKey', id: viewedProfile.id }, (res) => {
-        resetKeyDraft();
         syncFormFromState(res, viewedProfile.id);
         return t('settings.cleared');
       });
@@ -1437,7 +1441,6 @@ __def("client/settings/SettingsCard", (exports, __req) => {
       if (!canDeleteProfile) return;
       setConfirmKind('');
       void runAction('delete', ROUTE_PROFILE, { action: 'delete', id: viewedProfile.id }, (res) => {
-        resetKeyDraft();
         syncFormFromState(res, res.activeProfile);
         return t('settings.deleted');
       });
@@ -1460,7 +1463,14 @@ __def("client/settings/SettingsCard", (exports, __req) => {
         rateLimitSeconds: numOrFallback(policyDraft.rateLimitSeconds, basePolicy.rateLimitSeconds ?? 5),
       };
       void runAction('policy', ROUTE_POLICY, payload, (res) => {
-        syncFormFromState(res, selectedId || res.activeProfile);
+        // Policy and connection drafts are independent. Only rebind if the
+        // selected profile disappeared while this settings page was open.
+        if (!creatingNew && Array.isArray(res.profiles) && !res.profiles.some((p) => p.id === selectedId)) {
+          syncFormFromState(res, res.activeProfile);
+        } else {
+          setShowKey(false);
+          if (res.policy) setPolicyDraft({ ...res.policy });
+        }
         return res.reconfigApplied === false ? t('settings.endpointSavedRestart') : t('settings.saved');
       });
     }

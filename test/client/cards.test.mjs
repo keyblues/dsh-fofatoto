@@ -216,6 +216,66 @@ test('client: a DSH connection rejection replaces the settings form without echo
   }
 });
 
+test('client: saving policy never moves a draft key to a different profile', async (t) => {
+  const { registrations, react } = await loadClient();
+  const card = registrations.find((r) => r.options.name === 'plugins.bundle.config').component;
+  const effects = [];
+  react.useEffect = (fn) => effects.push(fn);
+  const render = () => { react.begin(); return card({ view: 'page' }); };
+  const button = (text) => find(render(), (n) => n.type === 'button' && textsOf(n).includes(text));
+  const key = () => find(render(), (n) => n.props?.className === 'fft_input fft_inputWithBtn');
+  const url = () => find(render(), (n) => n.props?.inputMode === 'url');
+  const initial = {
+    ok: true, activeProfile: 'primary', policy: {},
+    profiles: [{ id: 'primary', name: 'Primary', baseUrl: 'https://primary.example.test' }],
+  };
+  const replacement = {
+    ...initial, activeProfile: 'other',
+    profiles: [{ id: 'other', name: 'Other', baseUrl: 'https://other.example.test' }],
+  };
+  const replies = [initial, initial, replacement];
+  const mocked = t.mock.method(globalThis, 'fetch', async () => Response.json(replies.shift()));
+  render();
+  effects[0]();
+  await new Promise(setImmediate);
+  button('+ 新增配置源').props.onClick();
+  url().props.onChange({ target: { value: 'https://draft.example.test' } });
+  key().props.onChange({ target: { value: 'fixture-draft' } });
+  button('显示').props.onClick();
+  byClass(render(), 'fft_advancedToggle')[0].props.onClick();
+  button('保存策略').props.onClick();
+  await new Promise(setImmediate);
+  assert.equal(url().props.value, 'https://draft.example.test');
+  assert.equal(key().props.value, 'fixture-draft');
+  assert.equal(key().props.type, 'password');
+
+  button('Primary').props.onClick();
+  key().props.onChange({ target: { value: 'fixture-primary' } });
+  button('保存策略').props.onClick();
+  await new Promise(setImmediate);
+  assert.equal(url().props.value, 'https://other.example.test');
+  assert.equal(key().props.value, '');
+  for (const { arguments: [, request] } of mocked.mock.calls.slice(1)) {
+    assert.doesNotMatch(request.body, /fixture-|apiKey/u);
+  }
+});
+
+test('client: closing the DSH settings page aborts the pending state read', async (t) => {
+  const { registrations, react } = await loadClient();
+  const card = registrations.find((r) => r.options.name === 'plugins.bundle.config').component;
+  let unmount;
+  react.useEffect = (fn) => { unmount = fn(); };
+  const mocked = t.mock.method(globalThis, 'fetch', (_path, { signal }) => new Promise((_, reject) => {
+    signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+  }));
+  card({ view: 'page' });
+  const signal = mocked.mock.calls[0].arguments[1].signal;
+  assert.equal(signal?.aborted, false);
+  unmount();
+  assert.equal(signal.aborted, true);
+  await new Promise(setImmediate);
+});
+
 test('client: registers SettingsCard and all 5 keyed tool.call.toolview slots', async () => {
   const { registrations, dictionaries } = await loadClient();
   const configSlot = registrations.filter((r) => r.options.name === 'plugins.bundle.config');
