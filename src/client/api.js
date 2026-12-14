@@ -14,6 +14,9 @@ export function asText(value) {
 export async function requestJson(path, body) {
   const request = {
     cache: 'no-store',
+    mode: 'same-origin',
+    credentials: 'same-origin',
+    redirect: 'error',
     headers: { accept: 'application/json', [GUARD_HEADER]: '1' },
   };
   if (body !== undefined) {
@@ -22,6 +25,12 @@ export async function requestJson(path, body) {
     request.body = JSON.stringify(body);
   }
   const response = await fetch(path, request);
+  // The DSH connection layer can reject the request before the JSON handler runs.
+  if (response.status === 401 || response.status === 403) {
+    const error = new Error(`HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
   const payload = await response.json().catch(() => null);
   if (!response.ok || payload?.ok !== true) {
     const message = asText(payload?.error) || asText(payload?.msg) || `HTTP ${response.status}`;

@@ -332,5 +332,5 @@ export function registerRoutes({ ctx, webServer, store, client }) {
     }
   };
 
-  return webServer.register({ kind: 'prefix', path: ROUTE_PREFIX, handler });
+  return webServer.register({ kind: 'prefix', path: ROUTE_PREFIX, auth: 'required', handler });
 }

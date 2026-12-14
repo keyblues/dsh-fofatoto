@@ -1,7 +1,7 @@
 /** Client plugin entrypoint for DSH Web UI. */
 
 import { PLUGIN_MODULE, TOOL_NAMES } from '../shared/constants.js';
-import { DICT, fallbackTranslate } from './i18n.js';
+import { DICT, fallbackTranslate, makeTranslator } from './i18n.js';
 import { CSS } from './styles.css';
 import { SettingsCard } from './settings/SettingsCard.js';
 import { createToolRow } from './cards/ToolShell.js';
@@ -31,27 +31,27 @@ const FofaToolRow = createToolRow({
 });
 
 export function apply(ctx) {
-  let translate = fallbackTranslate;
-  if (typeof ctx.locale?.bind === 'function') {
-    try {
-      translate = ctx.locale.bind(NS);
-    } catch {
-      translate = fallbackTranslate;
-    }
-  }
   if (typeof ctx.locale?.register === 'function') {
     ctx.effect(() => ctx.locale.register(NS, { en: DICT.en, zh: DICT.zh }), 'fofatoto: dictionaries');
   }
+  let translate;
+  try {
+    translate = makeTranslator(ctx.locale?.bind?.(NS));
+  } catch {
+    translate = fallbackTranslate;
+  }
 
-  ctx.effect(() => {
-    const tag = document.createElement('style');
-    tag.dataset.plugin = NS;
-    tag.textContent = CSS;
-    document.head.appendChild(tag);
-    return () => {
-      tag.remove();
-    };
-  }, 'fofatoto: stylesheet');
+  // DSH 0.3's renderer reads meta().stylesheets from active module records.
+  // Only older clients need a style element owned by the plugin itself.
+  if (typeof ctx.modules?.activeRecords !== 'function') {
+    ctx.effect(() => {
+      const tag = document.createElement('style');
+      tag.dataset.plugin = NS;
+      tag.textContent = CSS;
+      document.head.appendChild(tag);
+      return () => tag.remove();
+    }, 'fofatoto: stylesheet');
+  }
 
   ctx.slots.inject('plugins.bundle.config', () =>
     ctx.slots.register(
@@ -59,7 +59,7 @@ export function apply(ctx) {
         name: 'plugins.bundle.config',
         key: NS,
         locale: NS,
-        label: () => translate('settings.keyLabel'),
+        label: () => translate('settings.title'),
       },
       SettingsCard,
     ),

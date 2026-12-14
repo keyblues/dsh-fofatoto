@@ -89,6 +89,14 @@ Agent 将依次完成：
 
 ## 开发与测试
 
+### DSH 0.3 适配进度
+
+已用 `0.3.0-rc.1` 和 `0.2.2-rc.5` 的客户端模块加载器离线检查设置页注册和样式卸载。新版由渲染器读取 `meta().stylesheets`，旧版由插件管理样式标签。设置页收到 DSH 返回的 401 或 403 时会隐藏表单并提示检查连接或权限。
+
+上述检查仅覆盖客户端和模拟的鉴权响应。尚未完成桌面端整包验证，`package.json` 中的 `engines.dsh` 暂未放宽，当前版本范围不包含 `0.3.0-rc.1`。
+
+### 本地检查
+
 ```sh
 npm run build:client   # 从 src/shared + src/client 确定性构建单文件 client.js
 npm test               # 校验 client.js 同步并运行全部单元/集成/UI 测试

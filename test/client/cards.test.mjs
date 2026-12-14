@@ -104,17 +104,19 @@ function mount(react, card, props, withOwner = true) {
   };
 }
 
-async function loadClient() {
+async function loadClient({ modules } = {}) {
   const react = makeReact();
   const registrations = [];
   const dictionaries = [];
+  const styles = new Set();
+  const disposers = [];
   let definition;
 
   globalThis.window = { __ModuleLoader__: { load: (loaded) => { definition = loaded; } } };
   globalThis.document = {
     documentElement: { lang: 'zh' },
-    head: { appendChild: () => {} },
-    createElement: () => ({ dataset: {}, remove: () => {} }),
+    head: { appendChild: (tag) => styles.add(tag) },
+    createElement: () => ({ dataset: {}, remove() { styles.delete(this); } }),
   };
 
   await import(`../../client.js?t=${Date.now()}_${Math.random()}`);
@@ -126,10 +128,11 @@ async function loadClient() {
   assert.deepEqual(app.inject, ['slots', 'locale']);
 
   app.apply({
-    effect: (body) => { body(); return () => {}; },
+    modules,
+    effect: (body) => { disposers.push(body()); },
     locale: {
       bind: () => (k) => k,
-      register: (ns, dict) => { dictionaries.push({ ns, dict }); return () => {}; },
+      register: (ns, dict) => { dictionaries.push({ ns, dict }); return () => dictionaries.pop(); },
     },
     slots: {
       inject: (_n, cb) => cb(),
@@ -137,8 +140,81 @@ async function loadClient() {
     },
   });
 
-  return { registrations, dictionaries, react };
+  function dispose() {
+    while (disposers.length) disposers.pop()();
+  }
+  return { registrations, dictionaries, react, definition, styles, dispose };
 }
+
+test('client: DSH 0.3 owns the stylesheet and older clients clean up their style tag', async () => {
+  const css = (await readFile(new URL('../../src/client/styles.css', import.meta.url), 'utf8')).replace(/\r\n/gu, '\n').trim();
+  const modern = await loadClient({ modules: { activeRecords: () => [] } });
+  const sheets = modern.definition.meta().stylesheets;
+  assert.deepEqual(Object.keys(sheets), ['src/client/styles.css']);
+  assert.equal(sheets['src/client/styles.css'].text({}), css);
+  assert.equal(modern.styles.size, 0);
+  const config = modern.registrations.find(({ options }) => options.name === 'plugins.bundle.config');
+  assert.equal(config.options.label(), 'FOFA 连接管理');
+  document.documentElement.lang = 'en';
+  assert.equal(config.options.label(), 'FOFA Connections');
+  modern.dispose();
+  assert.equal(modern.dictionaries.length, 0);
+
+  const legacy = await loadClient({ modules: {} });
+  assert.equal(legacy.styles.size, 1);
+  const [style] = legacy.styles;
+  assert.equal(style.dataset.plugin, 'dsh-fofatoto');
+  assert.equal(style.textContent, css);
+  legacy.dispose();
+  assert.equal(legacy.styles.size, 0);
+});
+
+test('client: a DSH connection rejection replaces the settings form without echoing response text', async (t) => {
+  const { registrations, react } = await loadClient();
+  const card = registrations.find((r) => r.options.name === 'plugins.bundle.config').component;
+  const effects = [];
+  react.useEffect = (fn) => effects.push(fn);
+  const render = () => { react.begin(); return card({ view: 'page' }); };
+  const replies = [
+    new Response('untrusted connection details', { status: 401 }),
+    Response.json({ ok: true, profiles: [{ id: 'primary', name: 'Primary' }] }),
+    new Response('untrusted connection details', { status: 403 }),
+  ];
+  const mocked = t.mock.method(globalThis, 'fetch', async () => replies.shift());
+  render();
+  const unmount = effects[0]();
+  await new Promise(setImmediate);
+  assert.deepEqual(textsOf(render()), ['请重新连接 DSH，然后再次打开插件设置。']);
+  unmount();
+
+  react.reset();
+  render();
+  effects.at(-1)();
+  await new Promise(setImmediate);
+  const button = (text) => find(render(), (n) => n.type === 'button' && textsOf(n).includes(text));
+  const keyInput = () => find(render(), (n) => n.props?.className === 'fft_input fft_inputWithBtn');
+  button('显示').props.onClick();
+  keyInput().props.onChange({ target: { value: 'fixture-draft' } });
+  assert.equal(keyInput().props.type, 'text');
+  button('+ 新增配置源').props.onClick();
+  assert.equal(keyInput().props.type, 'password');
+  assert.equal(keyInput().props.value, '');
+  button('Primary').props.onClick();
+  keyInput().props.onChange({ target: { value: 'fixture-draft' } });
+  button('保存配置').props.onClick();
+  await new Promise(setImmediate);
+  const denied = render();
+  assert.equal(denied.props.role, 'alert');
+  assert.deepEqual(textsOf(denied), ['DSH 拒绝访问插件设置，请检查当前连接的权限。']);
+  assert.equal(keyInput(), null);
+  assert.equal(mocked.mock.callCount(), 3);
+  for (const call of mocked.mock.calls) {
+    const [, options] = call.arguments;
+    assert.equal(options.mode, 'same-origin');
+    assert.equal(options.credentials, 'same-origin');
+    assert.equal(options.redirect, 'error');
+  }
+});
 
 test('client: registers SettingsCard and all 5 keyed tool.call.toolview slots', async () => {
   const { registrations, dictionaries } = await loadClient();

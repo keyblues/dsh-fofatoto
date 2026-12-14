@@ -429,7 +429,8 @@ test('routes: /state, /profile, /policy, and /test enforce guard header and mana
     },
   };
   const webServer = {
-    register: ({ handler }) => {
+    register: ({ auth, handler }) => {
+      assert.equal(auth, 'required');
       mountedHandler = handler;
       return () => {};
     },
@@ -442,7 +443,7 @@ test('routes: /state, /profile, /policy, and /test enforce guard header and mana
 
   registerRoutes({ ctx, webServer, store, client });
 
-  // Unauthenticated / missing guard header -> 403
+  // A request admitted by the Host still needs the plugin guard header.
   const forbidden = makeMockRes();
   await mountedHandler(makeMockReq('GET', '/plugins/dsh-fofatoto/state'), forbidden);
   assert.equal(forbidden.status, 403);

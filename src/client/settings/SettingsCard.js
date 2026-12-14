@@ -13,6 +13,12 @@ import { makeTranslator } from '../i18n.js';
 
 const h = React.createElement;
 
+function accessErrorKey(error) {
+  if (error?.status === 401) return 'settings.sessionExpired';
+  if (error?.status === 403) return 'settings.accessDenied';
+  return null;
+}
+
 function isValidBaseUrl(value) {
   const text = asText(value);
   if (text === '') return false;
@@ -61,6 +67,11 @@ export function SettingsCard(props) {
   const mounted = React.useRef(true);
   const pending = React.useRef(false);
 
+  const resetKeyDraft = React.useCallback(() => {
+    setKeyDraft('');
+    setShowKey(false);
+  }, []);
+
   const syncFormFromState = React.useCallback((nextState, targetId) => {
     const profiles = Array.isArray(nextState?.profiles) ? nextState.profiles : [];
     const pick = profiles.find((p) => p.id === targetId)
@@ -90,8 +101,8 @@ export function SettingsCard(props) {
         syncFormFromState(payload, payload.activeProfile);
         setPhase('ready');
       },
-      () => {
-        if (active && mounted.current) setPhase('error');
+      (error) => {
+        if (active && mounted.current) setPhase(accessErrorKey(error) ?? 'error');
       },
     );
     return () => {
@@ -116,14 +127,26 @@ export function SettingsCard(props) {
         if (message) setNotice({ tone: 'ok', text: message });
       } catch (err) {
         if (!mounted.current) return;
+        const accessError = accessErrorKey(err);
+        if (accessError) {
+          resetKeyDraft();
+          setTestResult(null);
+          setState(null);
+          setPhase(accessError);
+          return;
+        }
         setNotice({ tone: 'error', text: err instanceof Error ? err.message : String(err) });
       } finally {
         pending.current = false;
         if (mounted.current) setBusy('');
       }
     },
-    [],
+    [resetKeyDraft],
   );
+
+  if (phase === 'settings.sessionExpired' || phase === 'settings.accessDenied') {
+    return h('span', { className: 'fft_notice', 'data-tone': 'error', role: 'alert' }, t(phase));
+  }
 
   const profiles = Array.isArray(state?.profiles) ? state.profiles : [];
   const activeProfileObj = profiles.find((p) => p.id === state?.activeProfile) ?? profiles[0] ?? null;
@@ -149,7 +172,7 @@ export function SettingsCard(props) {
     setConfirmKind('');
     setNotice(null);
     setTestResult(null);
-    setKeyDraft('');
+    resetKeyDraft();
     setSelectedId(profile.id);
     setNameDraft(profile.name || profile.id);
     setBaseUrlDraft(profile.baseUrl || 'https://fofa.info');
@@ -163,7 +186,7 @@ export function SettingsCard(props) {
     setConfirmKind('');
     setNotice(null);
     setTestResult(null);
-    setKeyDraft('');
+    resetKeyDraft();
     setNameDraft('');
     setBaseUrlDraft('https://fofa.info');
     setAccountEndpointDraft('');
@@ -185,7 +208,7 @@ export function SettingsCard(props) {
     };
     if (keyClean !== '') body.apiKey = keyClean;
     void runAction('save', ROUTE_PROFILE, body, (res) => {
-      setKeyDraft('');
+      resetKeyDraft();
       const targetId = creatingNew ? res.activeProfile : viewedProfile?.id || res.activeProfile;
       syncFormFromState(res, targetId);
       return res.reconfigApplied === false ? t('settings.endpointSavedRestart') : t('settings.saved');
@@ -222,6 +245,7 @@ export function SettingsCard(props) {
     if (!canClearKey) return;
     setConfirmKind('');
     void runAction('clear', ROUTE_PROFILE, { action: 'clearKey', id: viewedProfile.id }, (res) => {
+      resetKeyDraft();
       syncFormFromState(res, viewedProfile.id);
       return t('settings.cleared');
     });
@@ -231,6 +255,7 @@ export function SettingsCard(props) {
     if (!canDeleteProfile) return;
     setConfirmKind('');
     void runAction('delete', ROUTE_PROFILE, { action: 'delete', id: viewedProfile.id }, (res) => {
+      resetKeyDraft();
       syncFormFromState(res, res.activeProfile);
       return t('settings.deleted');
     });
@@ -282,6 +307,7 @@ export function SettingsCard(props) {
                 className: 'fft_profileTab',
                 'data-selected': !creatingNew && viewedProfile?.id === p.id ? 'true' : undefined,
                 'data-active': p.active ? 'true' : undefined,
+                disabled: !idle,
                 onClick: () => selectProfile(p),
               },
               p.active ? h('span', { className: 'fft_activeDot', 'aria-hidden': 'true' }) : null,
