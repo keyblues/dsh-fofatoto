@@ -1,6 +1,6 @@
 {
   "name": "dsh-fofatoto",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Zero-F-point FOFA recon workbench (status, scout, query, cursor collect, local transform, icon hash) for DeepSeek Harness agents. 零 F 点消耗的 DSH Agent FOFA 测绘工作台。",
   "keywords": [
     "dsh",
