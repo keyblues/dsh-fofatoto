@@ -108,6 +108,14 @@ function isHourBoundary(epoch) {
   return epoch !== null && epoch % 3_600_000 === 0;
 }
 
+function floorHourEpoch(epoch) {
+  return Math.floor(epoch / 3_600_000) * 3_600_000;
+}
+
+function nextHourCursor(epoch) {
+  return formatFofaTime(floorHourEpoch(epoch) + 3_600_000);
+}
+
 function unverifiedBoundary(job) {
   if (typeof job.cursorBoundary === 'string') return job.cursorBoundary;
   if (job.partial !== true || job.cursorSupported === false) return '';
@@ -233,6 +241,93 @@ async function runCollection({
   const pageSizeCap = Number.isSafeInteger(relayMaxRows) && relayMaxRows > 0
     ? Math.min(MAX_SEARCH_SIZE, relayMaxRows)
     : MAX_SEARCH_SIZE;
+  let cursorPrecision = typeof client.getCursorPrecision === 'function'
+    ? client.getCursorPrecision({ profile, key })
+    : null;
+  const rememberCursorPrecision = (precision) => {
+    cursorPrecision = precision;
+    if (typeof client.setCursorPrecision === 'function') {
+      client.setCursorPrecision({ profile, key, precision });
+    }
+  };
+  const updateAdaptiveRate = (attempts) => {
+    if (attempts > 1) {
+      consecutiveClean = 0;
+      adaptiveRateMs = Math.min(30_000, Math.max(adaptiveRateMs * 2, 2000));
+      return;
+    }
+    consecutiveClean += 1;
+    if (consecutiveClean >= 3 && adaptiveRateMs > effectiveBaseRateMs) {
+      adaptiveRateMs = Math.max(effectiveBaseRateMs, Math.round(adaptiveRateMs * 0.75));
+      consecutiveClean = 0;
+    }
+  };
+  const probeCursorAt = async (baseQuery, probeBefore) => {
+    if (budgetExpired()) {
+      partial = true;
+      stoppedReason = 'time-budget';
+      return { aborted: true };
+    }
+    if (adaptiveRateMs > 0) {
+      try {
+        await sleep(adaptiveRateMs, requestSignal());
+      } catch (err) {
+        if (budgetExpired()) {
+          partial = true;
+          stoppedReason = 'time-budget';
+          return { aborted: true };
+        }
+        throw err;
+      }
+    }
+    let probePage;
+    try {
+      probePage = await client.searchPage({
+        profile,
+        key,
+        policy,
+        query: `(${baseQuery}) && before="${probeBefore}"`,
+        size: 1,
+        fields: allNeeded,
+        full,
+        signal: requestSignal(),
+        skipCache: true,
+      });
+    } catch (error) {
+      handleRequestError(error);
+      return { aborted: true };
+    }
+    apiCalls += 1;
+    updateAdaptiveRate(probePage.attempts);
+    recordCost(probePage.costReceipt);
+    if (probePage.fpointTripped) stopForFpoint();
+    const topEpoch = probePage.rows.length > 0 ? parseFofaTime(probePage.rows[0].lastupdatetime) : null;
+    return { aborted: false, topEpoch };
+  };
+  const probeHourBoundary = async ({ baseQuery, epoch, beforeTime, batchMinCount, batchMinHourCount }) => {
+    const secondBefore = formatFofaTime(epoch + 1000);
+    const secondProbe = await probeCursorAt(baseQuery, secondBefore);
+    if (secondProbe.aborted) return { status: 'aborted' };
+    if (secondProbe.topEpoch === epoch) {
+      rememberCursorPrecision('second');
+      return { status: 'verified', nextBefore: secondBefore, nextOverlap: batchMinCount };
+    }
+    if (fpointTripped) return { status: 'blocked' };
+
+    const hourBefore = nextHourCursor(epoch);
+    const canTryHour = (beforeTime === '' || hourBefore <= beforeTime) && batchMinHourCount < pageSizeCap;
+    if (!canTryHour) return { status: 'blocked' };
+
+    const hourProbe = await probeCursorAt(baseQuery, hourBefore);
+    if (hourProbe.aborted) return { status: 'aborted' };
+    if (hourProbe.topEpoch !== null && hourProbe.topEpoch >= epoch && hourProbe.topEpoch < epoch + 3_600_000) {
+      if (hourProbe.topEpoch === epoch && (epoch + 3_600_000) % 86_400_000 !== 0) {
+        rememberCursorPrecision('hour');
+      }
+      return { status: 'verified', nextBefore: hourBefore, nextOverlap: batchMinHourCount };
+    }
+    return { status: 'blocked' };
+  };
 
   try {
     if (!manifest.resumed && manifest.format !== 'json') {
@@ -353,16 +448,7 @@ async function runCollection({
         batches += 1;
         queryBatches += 1;
         rowsFetched += page.rows.length;
-        if (page.attempts > 1) {
-          consecutiveClean = 0;
-          adaptiveRateMs = Math.min(30_000, Math.max(adaptiveRateMs * 2, 2000));
-        } else {
-          consecutiveClean += 1;
-          if (consecutiveClean >= 3 && adaptiveRateMs > effectiveBaseRateMs) {
-            adaptiveRateMs = Math.max(effectiveBaseRateMs, Math.round(adaptiveRateMs * 0.75));
-            consecutiveClean = 0;
-          }
-        }
+        updateAdaptiveRate(page.attempts);
         recordCost(page.costReceipt);
         if (page.fpointTripped) stopForFpoint();
 
@@ -384,19 +470,29 @@ async function runCollection({
         let batchMinTime = '';
         let batchMaxTime = '';
         let batchMinCount = 0;
+        let batchMinHour = '';
+        let batchMinHourCount = 0;
         let batchDuplicates = 0;
         let processedCount = 0;
 
         for (const row of page.rows) {
           processedCount += 1;
           const updated = typeof row.lastupdatetime === 'string' ? row.lastupdatetime : '';
-          if (updated !== '') {
+          const updatedEpoch = updated !== '' ? parseFofaTime(updated) : null;
+          if (updatedEpoch !== null) {
             if (batchMaxTime === '' || updated > batchMaxTime) batchMaxTime = updated;
             if (batchMinTime === '' || updated < batchMinTime) {
               batchMinTime = updated;
               batchMinCount = 1;
             } else if (updated === batchMinTime) {
               batchMinCount += 1;
+            }
+            const hourPrefix = updated.slice(0, 13);
+            if (batchMinHour === '' || hourPrefix < batchMinHour) {
+              batchMinHour = hourPrefix;
+              batchMinHourCount = 1;
+            } else if (hourPrefix === batchMinHour) {
+              batchMinHourCount += 1;
             }
           }
           const k = dedupKey(row, manifest.dedupFields);
@@ -438,15 +534,65 @@ async function runCollection({
 
         const epoch = cursorSupported ? parseFofaTime(batchMinTime) : null;
         const exhaustedByServer = processedCount === page.rows.length && page.rows.length < page.size;
+        const currentQueryWritten = manifest.writtenByQuery[qIdx] || 0;
+        const pageFullyDelivered = processedCount === page.rows.length
+          && page.totalReported !== false
+          && page.total <= page.rows.length
+          && (
+            page.total < pageSizeCap
+            || (queryTotal !== null && queryTotal > page.total && currentQueryWritten >= queryTotal)
+          );
         const reachedQueryTarget = queryNewTarget !== null && queryNewRows >= queryNewTarget;
         const hourBoundary = isHourBoundary(epoch);
-        const needsContinuation = fpointTripped || newRows >= targetLimit || !reachedQueryTarget;
-        const pageMayBeIncomplete = !exhaustedByServer || page.total > page.rows.length;
-        const blockedBoundary = hourBoundary && pageMayBeIncomplete && needsContinuation;
+        const needsContinuation = fpointTripped
+          || (newRows >= targetLimit && manifest.format !== 'json')
+          || (newRows < targetLimit && !reachedQueryTarget);
+        const pageMayBeIncomplete = (!exhaustedByServer && !pageFullyDelivered) || page.total > page.rows.length;
 
-        // A second-level cursor can exclude the entire boundary hour. Do not advertise one
-        // for an hour-aligned final row when the current page may have left rows behind.
-        const nextBefore = epoch === null || hourBoundary ? '' : formatFofaTime(epoch + 1000);
+        let nextBefore = '';
+        let nextOverlap = 0;
+        let blockedBoundary = false;
+
+        if (epoch !== null) {
+          if (cursorPrecision === 'hour') {
+            nextBefore = nextHourCursor(epoch);
+            nextOverlap = batchMinHourCount;
+          } else if (cursorPrecision === 'second' || !hourBoundary) {
+            nextBefore = formatFofaTime(epoch + 1000);
+            nextOverlap = batchMinCount;
+          } else if (pageMayBeIncomplete && needsContinuation) {
+            if (fpointTripped) {
+              blockedBoundary = true;
+            } else {
+              const probe = await probeHourBoundary({
+                baseQuery,
+                epoch,
+                beforeTime,
+                batchMinCount,
+                batchMinHourCount,
+              });
+              if (probe.status === 'aborted') {
+                manifest.currentBefore = beforeTime;
+                manifest.boundaryOverlap = boundaryOverlap;
+                await saveCheckpoint(outputDir, {
+                  ...manifest,
+                  written: sink.count,
+                  partial,
+                  stoppedReason,
+                  fpointTripped,
+                });
+                break;
+              }
+              if (probe.status === 'verified') {
+                nextBefore = probe.nextBefore;
+                nextOverlap = probe.nextOverlap;
+              } else {
+                blockedBoundary = true;
+              }
+            }
+          }
+        }
+
         if (blockedBoundary) {
           manifest.cursorBoundary = batchMinTime;
           manifest.warnings.push('无法确认整点 ' + batchMinTime + ' 的记录已取齐，已保留当前结果，此断点不可续拉。');
@@ -457,7 +603,7 @@ async function runCollection({
         // Persist the received rows and any halt together, including on a charged page.
         if (fpointTripped || blockedBoundary) {
           manifest.currentBefore = blockedBoundary ? '' : nextBefore || beforeTime;
-          manifest.boundaryOverlap = blockedBoundary ? 0 : nextBefore ? batchMinCount : boundaryOverlap;
+          manifest.boundaryOverlap = blockedBoundary ? 0 : nextBefore ? nextOverlap : boundaryOverlap;
           await saveCheckpoint(outputDir, {
             ...manifest,
             written: sink.count,
@@ -470,7 +616,7 @@ async function runCollection({
 
         // Save atomic checkpoint after every batch!
         manifest.currentBefore = nextBefore;
-        manifest.boundaryOverlap = nextBefore !== '' ? batchMinCount : 0;
+        manifest.boundaryOverlap = nextBefore !== '' ? nextOverlap : 0;
         await saveCheckpoint(outputDir, {
           ...manifest,
           written: sink.count,
@@ -479,8 +625,8 @@ async function runCollection({
         });
 
         if (newRows >= targetLimit) {
-          const currentQueryWritten = manifest.writtenByQuery[qIdx] || 0;
-          const moreInCurrent = (queryTotal !== null && currentQueryWritten < queryTotal) || !exhaustedByServer;
+          const moreInCurrent = (queryTotal !== null && currentQueryWritten < queryTotal)
+            || (!exhaustedByServer && !pageFullyDelivered);
           const moreQueries = qIdx + 1 < manifest.queries.length;
           stoppedReason = moreInCurrent || moreQueries ? 'limit' : 'complete';
           partial = stoppedReason === 'limit';
@@ -510,12 +656,12 @@ async function runCollection({
         if (
           nextBefore === '' ||
           (beforeTime !== '' && nextBefore > beforeTime) ||
-          (beforeTime !== '' && nextBefore === beforeTime && (writtenNow === 0 || page.size >= 10000 || batchMinCount >= 10000))
+          (beforeTime !== '' && nextBefore === beforeTime && (writtenNow === 0 || page.size >= pageSizeCap || nextOverlap >= pageSizeCap))
         ) {
           partial = true;
           stoppedReason = 'cursor-stalled';
           manifest.currentBefore = nextBefore || beforeTime;
-          manifest.boundaryOverlap = nextBefore !== '' ? batchMinCount : boundaryOverlap;
+          manifest.boundaryOverlap = nextBefore !== '' ? nextOverlap : boundaryOverlap;
           break;
         }
 
@@ -526,7 +672,7 @@ async function runCollection({
         }
 
         beforeTime = nextBefore;
-        boundaryOverlap = batchMinCount;
+        boundaryOverlap = nextOverlap;
 
         try {
           await sleep(adaptiveRateMs, requestSignal());

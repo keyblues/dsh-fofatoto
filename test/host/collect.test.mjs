@@ -731,7 +731,15 @@ test('collect: second-precision source resumes across tied timestamps without lo
 
 const BOUNDARY_HOUR = '2026-11-19 01:00:00';
 
-function hourlyFixtureClient(rows, { serverCap = Infinity, cachedCap, fpoints = 0 } = {}) {
+function precisionFixtureClient(rows, {
+  sliceLen = 13,
+  serverCap = Infinity,
+  cachedCap,
+  fpoints = 0,
+  totalCap = Infinity,
+  probeTotalDrop = 0,
+  onRequest,
+} = {}) {
   const requests = [];
   const client = createFofaClient({
     fetchImpl: async (url) => {
@@ -739,10 +747,19 @@ function hourlyFixtureClient(rows, { serverCap = Infinity, cachedCap, fpoints = 
       const query = Buffer.from(params.get('qbase64'), 'base64').toString('utf8');
       const size = Number(params.get('size'));
       requests.push({ query, size });
+      if (onRequest) {
+        const custom = await onRequest({ query, size, index: requests.length - 1 });
+        if (custom) return custom;
+      }
       const before = /before="([^"]+)"/u.exec(query)?.[1];
-      const eligible = before ? rows.filter((row) => row[1].slice(0, 13) < before.slice(0, 13)) : rows;
+      const eligible = before
+        ? rows.filter((row) => row[1].slice(0, sliceLen) < before.slice(0, sliceLen))
+        : rows;
+      const reportedTotal = before && probeTotalDrop > 0
+        ? Math.max(0, eligible.length - probeTotalDrop)
+        : eligible.length;
       return Response.json({
-        size: eligible.length,
+        size: Math.min(reportedTotal, totalCap),
         consumed_fpoint: fpoints,
         results: eligible.slice(0, Math.min(size, serverCap)),
       });
@@ -752,7 +769,15 @@ function hourlyFixtureClient(rows, { serverCap = Infinity, cachedCap, fpoints = 
   return { client, requests };
 }
 
-test('collect: hour-precision source with a truncated boundary saves rows and refuses further requests', async (t) => {
+function hourlyFixtureClient(rows, options = {}) {
+  return precisionFixtureClient(rows, { ...options, sliceLen: 13 });
+}
+
+function dailyFixtureClient(rows, options = {}) {
+  return precisionFixtureClient(rows, { ...options, sliceLen: 10 });
+}
+
+test('collect: unverifiable boundary source saves rows and refuses further requests', async (t) => {
   // Replay the observed page shape with synthetic rows: 99 newer, 42 tied, 59 older.
   const rows = Array.from({ length: 200 }, (_, i) => [
     `row-${i}.example.test`,
@@ -767,7 +792,7 @@ test('collect: hour-precision source with a truncated boundary saves rows and re
   for (const { name, limit, requestSize, ...fixture } of cases) {
     await t.test(name, async (t) => {
       const opts = await localCollection(t);
-      const { client, requests } = hourlyFixtureClient(rows, fixture);
+      const { client, requests } = dailyFixtureClient(rows, fixture);
       const result = await startCollect({
         ...opts, client, args: { query: QUERY, fields: 'host', limit, format: 'jsonl' },
       });
@@ -780,7 +805,15 @@ test('collect: hour-precision source with a truncated boundary saves rows and re
       assert.equal(result.fpointTripped, Boolean(fixture.fpoints));
       assert.equal(result.reportedConsumedFpoint, fixture.fpoints ?? 0);
       assert.ok(result.warnings.some((warning) => warning.includes(BOUNDARY_HOUR)));
-      assert.deepEqual(requests, [{ query: QUERY, size: requestSize }]);
+      if (fixture.fpoints) {
+        assert.deepEqual(requests, [{ query: QUERY, size: requestSize }]);
+      } else {
+        assert.deepEqual(requests, [
+          { query: QUERY, size: requestSize },
+          { query: `(${QUERY}) && before="2026-11-19 01:00:01"`, size: 1 },
+          { query: `(${QUERY}) && before="2026-11-19 02:00:00"`, size: 1 },
+        ]);
+      }
 
       const output = await readFile(result.path, 'utf8');
       const checkpoint = await readFile(result.metaPath, 'utf8');
@@ -793,11 +826,12 @@ test('collect: hour-precision source with a truncated boundary saves rows and re
       assert.equal(job.stoppedReason, reason);
       assert.equal(job.resumable, false);
 
+      const requestsBeforeResume = requests.length;
       await assert.rejects(() => resumeCollect({
         ...opts, client, args: { jobId: result.jobId, limit: 100 },
         resolveSource: () => assert.fail('blocked resume must not resolve credentials'),
       }), /整点 2026-11-19 01:00:00.*此断点不可续拉/u);
-      assert.equal(requests.length, 1);
+      assert.equal(requests.length, requestsBeforeResume);
       assert.equal(await readFile(result.path, 'utf8'), output);
       assert.equal(await readFile(result.metaPath, 'utf8'), checkpoint);
     });
@@ -806,7 +840,7 @@ test('collect: hour-precision source with a truncated boundary saves rows and re
 
 test('collect: a resume that reaches an unverified hour persists the stop with its appended rows', async (t) => {
   const opts = await localCollection(t);
-  const { client, requests } = hourlyFixtureClient([
+  const { client, requests } = dailyFixtureClient([
     ['newer.example.test', '2026-11-20 10:00:17'],
     ['first.example.test', BOUNDARY_HOUR],
     ['second.example.test', BOUNDARY_HOUR],
@@ -821,7 +855,275 @@ test('collect: a resume that reaches an unverified hour persists the stop with i
   const manifest = JSON.parse(await readFile(result.metaPath, 'utf8'));
   assert.equal(manifest.cursorBoundary, BOUNDARY_HOUR);
   assert.equal(manifest.currentBefore, '');
+  assert.equal(requests.length, 4);
+});
+
+test('collect: second-precision source probes exact hours once, tolerates total caps/drops, and caches precision', async (t) => {
+  const opts = await localCollection(t);
+  const rows = Array.from({ length: 200 }, (_, i) => [
+    `strict-${i}.example.test`,
+    i < 99 ? '2026-11-20 10:00:17'
+      : i === 99 ? BOUNDARY_HOUR
+      : i < 149 ? '2026-11-18 20:15:30'
+      : i === 149 ? '2026-11-18 20:00:00'
+      : `2026-11-18 19:${String(59 - Math.floor((i - 150) / 60)).padStart(2, '0')}:${String(59 - ((i - 150) % 60)).padStart(2, '0')}`,
+  ]);
+  const key = 'strict-key-123';
+  const { client, requests } = precisionFixtureClient(rows, {
+    sliceLen: 19,
+    cachedCap: 100,
+    totalCap: 120,
+    probeTotalDrop: 10,
+  });
+  const result = await startCollect({
+    ...opts,
+    client,
+    key,
+    args: { query: QUERY, fields: 'host', limit: 200, format: 'jsonl' },
+  });
+  assert.equal(result.written, 200);
+  assert.equal(result.warnings.some((warning) => warning.includes(BOUNDARY_HOUR)), false);
+  assert.equal(client.getCursorPrecision({ profile: PROFILE, key }), 'second');
+  const probes = requests.filter((r) => r.size === 1);
+  assert.deepEqual(probes, [{ query: `(${QUERY}) && before="2026-11-19 01:00:01"`, size: 1 }]);
+  const output = (await readFile(result.path, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(output, rows.map(([host]) => ({ host })));
+});
+
+test('collect: hour-precision source adapts across tied hour clusters and blocks single-hour overflow', async (t) => {
+  const rows = Array.from({ length: 200 }, (_, i) => [
+    `hour-${i}.example.test`,
+    i < 99 ? '2026-11-20 10:00:00' : i < 141 ? BOUNDARY_HOUR : '2026-11-15 19:00:00',
+  ]);
+
+  await t.test('automatic multi-page continues with nextHourCursor and caches hour precision', async (t) => {
+    const opts = await localCollection(t);
+    const key = 'hour-auto-key';
+    const { client, requests } = hourlyFixtureClient(rows, { cachedCap: 100 });
+    const result = await startCollect({
+      ...opts, client, key, args: { query: QUERY, fields: 'host', limit: 200, format: 'jsonl' },
+    });
+    assert.equal(result.written, 200);
+    assert.equal(result.warnings.some((w) => w.includes(BOUNDARY_HOUR)), false);
+    assert.equal(client.getCursorPrecision({ profile: PROFILE, key }), 'hour');
+    const probes = requests.filter((r) => r.size === 1);
+    assert.equal(probes.length, 2);
+    assert.ok(requests.some((r) => r.query.includes('before="2026-11-19 02:00:00"') && r.size > 1));
+    const output = (await readFile(result.path, 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(output, rows.map(([host]) => ({ host })));
+  });
+
+  await t.test('limit=100 followed by split resumes across tied hour cluster produces exact rows', async (t) => {
+    const opts = await localCollection(t);
+    const key = 'hour-resume-key';
+    const { client } = hourlyFixtureClient(rows, { cachedCap: 100 });
+    let job = await startCollect({
+      ...opts, client, key, args: { query: QUERY, fields: 'host', limit: 100, format: 'jsonl' },
+    });
+    assert.equal(job.stoppedReason, 'limit');
+    assert.equal(job.resumable, true);
+    assert.equal(job.nextBefore, '2026-11-19 02:00:00');
+    for (const chunk of [10, 10, 80]) {
+      job = await resumeCollect({
+        ...opts, client, key, args: { jobId: job.jobId, limit: chunk },
+      });
+    }
+    assert.equal(job.written, 200);
+    const output = (await readFile(job.path, 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(output, rows.map(([host]) => ({ host })));
+  });
+
+  await t.test('single hour overflowing pageSizeCap skips hour probe and halts safely', async (t) => {
+    const opts = await localCollection(t);
+    const overflowRows = Array.from({ length: 150 }, (_, i) => [`overflow-${i}.example.test`, BOUNDARY_HOUR]);
+    const { client, requests } = hourlyFixtureClient(overflowRows, { cachedCap: 100 });
+    const result = await startCollect({
+      ...opts, client, args: { query: QUERY, fields: 'host', limit: 200, format: 'jsonl' },
+    });
+    assert.equal(result.written, 100);
+    assert.equal(result.stoppedReason, 'cursor-boundary');
+    assert.equal(result.resumable, false);
+    assert.deepEqual(requests, [
+      { query: QUERY, size: 100 },
+      { query: `(${QUERY}) && before="2026-11-19 01:00:01"`, size: 1 },
+    ]);
+    const manifest = JSON.parse(await readFile(result.metaPath, 'utf8'));
+    assert.equal(manifest.cursorBoundary, BOUNDARY_HOUR);
+  });
+
+  await t.test('charged page skips probes and preserves fpoint-guard with cursorBoundary', async (t) => {
+    const opts = await localCollection(t);
+    const { client, requests } = hourlyFixtureClient(rows, { fpoints: 3 });
+    const result = await startCollect({
+      ...opts, client, args: { query: QUERY, fields: 'host', limit: 100, format: 'jsonl' },
+    });
+    assert.equal(result.stoppedReason, 'fpoint-guard');
+    assert.equal(result.resumable, false);
+    assert.equal(requests.length, 1);
+    const manifest = JSON.parse(await readFile(result.metaPath, 'utf8'));
+    assert.equal(manifest.cursorBoundary, BOUNDARY_HOUR);
+  });
+});
+
+test('collect: midnight 23:00:00 on day-precision source never caches hour precision', async (t) => {
+  const opts = await localCollection(t);
+  const key = 'midnight-day-key';
+  const rows = Array.from({ length: 219 }, (_, i) => [
+    `mid-${i}.example.test`,
+    i < 99 ? '2026-11-20 10:00:17'
+      : i === 99 ? '2026-11-19 23:00:00'
+      : i < 199 ? '2026-11-19 15:00:00'
+      : '2026-11-18 10:00:00',
+  ]);
+  const { client } = dailyFixtureClient(rows, { cachedCap: 100 });
+  const result = await startCollect({
+    ...opts, client, key, args: { query: QUERY, fields: 'host', limit: 220, format: 'jsonl' },
+  });
+  assert.equal(client.getCursorPrecision({ profile: PROFILE, key }), null);
+  assert.equal(result.stoppedReason, 'cursor-boundary');
+  assert.equal(result.written, 199);
+  assert.equal(result.resumable, false);
+  const manifest = JSON.parse(await readFile(result.metaPath, 'utf8'));
+  assert.equal(manifest.cursorBoundary, '2026-11-19 15:00:00');
+});
+
+test('collect: probe triggering fpointTripped halts without a second probe or writing probe rows', async (t) => {
+  const opts = await localCollection(t);
+  const rows = Array.from({ length: 150 }, (_, i) => [
+    `fp-${i}.example.test`,
+    i < 99 ? '2026-11-20 10:00:17' : i === 99 ? BOUNDARY_HOUR : '2026-11-15 19:00:00',
+  ]);
+  const { client, requests } = hourlyFixtureClient(rows, {
+    cachedCap: 100,
+    onRequest: ({ index }) => {
+      if (index === 1) {
+        return Response.json({
+          size: 50,
+          consumed_fpoint: 2,
+          results: [['2026-11-15-probe.example.test', '2026-11-15 19:00:00']],
+        });
+      }
+      return null;
+    },
+  });
+  const result = await startCollect({
+    ...opts, client, args: { query: QUERY, fields: 'host', limit: 150, format: 'jsonl' },
+  });
   assert.equal(requests.length, 2);
+  assert.equal(result.written, 100);
+  assert.equal(result.newRows, 100);
+  assert.equal(result.stoppedReason, 'fpoint-guard');
+  assert.equal(result.fpointTripped, true);
+  assert.equal(result.reportedConsumedFpoint, 2);
+  assert.equal(result.resumable, false);
+  const manifest = JSON.parse(await readFile(result.metaPath, 'utf8'));
+  assert.equal(manifest.cursorBoundary, BOUNDARY_HOUR);
+  assert.equal(manifest.currentBefore, '');
+});
+
+test('collect: transient error during boundary probe preserves previous verified cursor across >= 4 batches', async (t) => {
+  const opts = await localCollection(t);
+  const rows = Array.from({ length: 500 }, (_, i) => {
+    let ts;
+    if (i < 396) {
+      ts = new Date(Date.UTC(2026, 10, 20, 10, 0, 0) - i * 1000).toISOString().slice(0, 19).replace('T', ' ');
+    } else if (i === 396) {
+      ts = BOUNDARY_HOUR;
+    } else {
+      ts = new Date(Date.UTC(2026, 10, 18, 19, 0, 0) - (i - 397) * 1000).toISOString().slice(0, 19).replace('T', ' ');
+    }
+    return [`batch-${i}.example.test`, ts];
+  });
+  let failProbeOnce = true;
+  const { client } = precisionFixtureClient(rows, {
+    sliceLen: 19,
+    cachedCap: 100,
+    onRequest: ({ query, size }) => {
+      if (size === 1 && query.includes('before="2026-11-19 01:00:01"') && failProbeOnce) {
+        failProbeOnce = false;
+        return Response.json({ error: true, errmsg: 'simulated probe outage' }, { status: 500 });
+      }
+      return null;
+    },
+  });
+  const started = await startCollect({
+    ...opts, client, args: { query: QUERY, fields: 'host', limit: 500, format: 'jsonl' },
+  });
+  assert.equal(started.stoppedReason, 'upstream-error');
+  assert.equal(started.partial, true);
+  assert.equal(started.resumable, true);
+  assert.equal(started.written, 397);
+  assert.ok(started.nextBefore && started.nextBefore > '2026-11-19 01:00:01');
+
+  const resumed = await resumeCollect({
+    ...opts, client, args: { jobId: started.jobId, limit: 200 },
+  });
+  assert.equal(resumed.written, 500);
+  assert.equal(resumed.stoppedReason, 'complete');
+  const output = (await readFile(resumed.path, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(output, rows.map(([host]) => ({ host })));
+});
+
+test('collect: multi-query job hitting limit on an hour boundary handles verified vs unverifiable sources', async (t) => {
+  const q1Rows = Array.from({ length: 150 }, (_, i) => [
+    `q1-${i}.example.test`,
+    i < 99 ? '2026-11-20 10:00:17' : i === 99 ? BOUNDARY_HOUR : '2026-11-18 19:00:00',
+  ]);
+  const q2Rows = Array.from({ length: 50 }, (_, i) => [
+    `q2-${i}.example.test`,
+    '2026-11-20 09:00:00',
+  ]);
+  const multiClient = (sliceLen) => {
+    const client = createFofaClient({
+      fetchImpl: async (url) => {
+        const params = new URL(url).searchParams;
+        const query = Buffer.from(params.get('qbase64'), 'base64').toString('utf8');
+        const size = Number(params.get('size'));
+        const rows = query.includes('q2') ? q2Rows : q1Rows;
+        const before = /before="([^"]+)"/u.exec(query)?.[1];
+        const eligible = before ? rows.filter((r) => r[1].slice(0, sliceLen) < before.slice(0, sliceLen)) : rows;
+        return Response.json({ size: eligible.length, consumed_fpoint: 0, results: eligible.slice(0, size) });
+      },
+    });
+    client.getCachedMaxExportRows = () => 100;
+    return client;
+  };
+
+  await t.test('second-precision resumes smoothly through Q1 and Q2', async (t) => {
+    const opts = await localCollection(t);
+    const client = multiClient(19);
+    const start = await startCollect({
+      ...opts, client, args: { queries: ['title="q1"', 'title="q2"'], fields: 'host', limit: 100 },
+    });
+    assert.equal(start.stoppedReason, 'limit');
+    assert.equal(start.resumable, true);
+    assert.equal(start.nextBefore, '2026-11-19 01:00:01');
+    const resumed = await resumeCollect({
+      ...opts, client, args: { jobId: start.jobId, limit: 200 },
+    });
+    assert.equal(resumed.written, 200);
+    assert.equal(resumed.stoppedReason, 'complete');
+  });
+
+  await t.test('unverifiable daily source halts with cursor-boundary and resumable=false', async (t) => {
+    const opts = await localCollection(t);
+    const client = multiClient(10);
+    const start = await startCollect({
+      ...opts, client, args: { queries: ['title="q1"', 'title="q2"'], fields: 'host', limit: 100 },
+    });
+    assert.equal(start.stoppedReason, 'cursor-boundary');
+    assert.equal(start.resumable, false);
+    const manifest = JSON.parse(await readFile(start.metaPath, 'utf8'));
+    assert.equal(manifest.cursorBoundary, BOUNDARY_HOUR);
+  });
+});
+
+test('collect: invalidateScope clears cached cursorPrecision', () => {
+  const client = createFofaClient();
+  client.setCursorPrecision({ profile: PROFILE, key: 'k1', precision: 'second' });
+  assert.equal(client.getCursorPrecision({ profile: PROFILE, key: 'k1' }), 'second');
+  client.invalidateScope(PROFILE.id);
+  assert.equal(client.getCursorPrecision({ profile: PROFILE, key: 'k1' }), null);
 });
 
 test('collect: a complete short page ending on the hour completes normally', async (t) => {

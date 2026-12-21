@@ -467,6 +467,16 @@ export function createFofaClient({ fetchImpl = globalThis.fetch } = {}) {
     probeCache.set(k, { ...current, [capability]: supported });
   }
 
+  function getCursorPrecision({ profile, key }) {
+    const precision = getCachedProbe(profile, key).cursorPrecision;
+    return precision === 'second' || precision === 'hour' ? precision : null;
+  }
+
+  function setCursorPrecision({ profile, key, precision }) {
+    if (precision !== 'second' && precision !== 'hour') return;
+    setProbeResult(profile, key, 'cursorPrecision', precision);
+  }
+
   /**
    * Resolve runtime capability summary for `host` and `stats`.
    * - Official accounts use exact discrete MEMBERSHIPS table.
@@ -553,8 +563,10 @@ export function createFofaClient({ fetchImpl = globalThis.fetch } = {}) {
         fetched: rows.length,
         returned: rows.length,
       });
+      const reportedTotal = finiteNumber(payload.size);
       return {
-        total: Number.isFinite(Number(payload.size)) ? Number(payload.size) : rows.length,
+        total: reportedTotal ?? rows.length,
+        totalReported: reportedTotal !== null,
         size: safeSize,
         rows,
         httpStatus,
@@ -767,6 +779,8 @@ export function createFofaClient({ fetchImpl = globalThis.fetch } = {}) {
     describeCapabilities,
     getRecommendedIntervalMs,
     getCachedMaxExportRows,
+    getCursorPrecision,
+    setCursorPrecision,
     invalidateScope,
   };
 }
