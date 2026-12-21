@@ -256,6 +256,8 @@ async function runCollection({
       let queryBatches = 0;
       let consecutiveZeroWriteBatches = 0;
       let dupBoost = 1;
+      let boundaryProbeExpected = null;
+      let boundaryProbeTime = '';
 
       // Determine remaining target across the whole job
       const jobRemaining = () => Math.max(0, targetLimit - newRows);
@@ -371,6 +373,29 @@ async function runCollection({
           manifest.totalsByQuery[qIdx] = queryTotal;
         }
 
+        // An exact-hour tail is ambiguous on some relays. Probe the next
+        // second before accepting that cursor. A shortfall proves that the
+        // server rounded the boundary and that continuing would skip rows.
+        if (boundaryProbeExpected !== null && !fpointTripped) {
+          if (page.total < boundaryProbeExpected) {
+            manifest.cursorBoundary = boundaryProbeTime;
+            manifest.currentBefore = '';
+            manifest.boundaryOverlap = 0;
+            manifest.warnings.push('无法确认整点 ' + boundaryProbeTime + ' 的记录已取齐，已保留当前结果，此断点不可续拉。');
+            partial = true;
+            stoppedReason = 'cursor-boundary';
+            await saveCheckpoint(outputDir, {
+              ...manifest,
+              written: sink.count,
+              partial,
+              stoppedReason,
+              fpointTripped,
+            });
+            break;
+          }
+          boundaryProbeExpected = null;
+          boundaryProbeTime = '';
+        }
         if (page.rows.length === 0) {
           if (!fpointTripped) {
             manifest.currentBefore = '';
@@ -440,14 +465,31 @@ async function runCollection({
         const exhaustedByServer = processedCount === page.rows.length && page.rows.length < page.size;
         const reachedQueryTarget = queryNewTarget !== null && queryNewRows >= queryNewTarget;
         const hourBoundary = isHourBoundary(epoch);
-        const needsContinuation = fpointTripped || newRows >= targetLimit || !reachedQueryTarget;
+        // Once this invocation has reached its requested limit, no cursor is
+        // needed for the current result. The previous predicate inverted this
+        // case and raised the hour-boundary guard even after a full requested
+        // page had already been written.
+        const needsContinuation = fpointTripped || (
+          newRows < targetLimit && (queryNewTarget === null || !reachedQueryTarget)
+        );
         const pageMayBeIncomplete = !exhaustedByServer || page.total > page.rows.length;
         const blockedBoundary = hourBoundary && pageMayBeIncomplete && needsContinuation;
+        const canProbeBoundary = blockedBoundary
+          && !fpointTripped
+          && typeof queryTotal === 'number'
+          && page.total > page.rows.length;
 
-        // A second-level cursor can exclude the entire boundary hour. Do not advertise one
-        // for an hour-aligned final row when the current page may have left rows behind.
-        const nextBefore = epoch === null || hourBoundary ? '' : formatFofaTime(epoch + 1000);
-        if (blockedBoundary) {
+        // Probe one second after an exact-hour tail. If the next response has
+        // the full expected remainder, this source honors second precision and
+        // the normal before cursor can continue. Coarse sources are stopped by
+        // the shortfall check above before their rows can be written.
+        const nextBefore = epoch === null || (hourBoundary && !canProbeBoundary)
+          ? ''
+          : formatFofaTime(epoch + 1000);
+        if (canProbeBoundary) {
+          boundaryProbeExpected = page.total - page.rows.length;
+          boundaryProbeTime = batchMinTime;
+        } else if (blockedBoundary) {
           manifest.cursorBoundary = batchMinTime;
           manifest.warnings.push('无法确认整点 ' + batchMinTime + ' 的记录已取齐，已保留当前结果，此断点不可续拉。');
           partial = true;
@@ -455,7 +497,7 @@ async function runCollection({
         }
 
         // Persist the received rows and any halt together, including on a charged page.
-        if (fpointTripped || blockedBoundary) {
+        if (fpointTripped || (blockedBoundary && !canProbeBoundary)) {
           manifest.currentBefore = blockedBoundary ? '' : nextBefore || beforeTime;
           manifest.boundaryOverlap = blockedBoundary ? 0 : nextBefore ? batchMinCount : boundaryOverlap;
           await saveCheckpoint(outputDir, {
@@ -469,12 +511,16 @@ async function runCollection({
         }
 
         // Save atomic checkpoint after every batch!
-        manifest.currentBefore = nextBefore;
-        manifest.boundaryOverlap = nextBefore !== '' ? batchMinCount : 0;
+        // Keep a probe cursor out of the resumable manifest until its
+        // precision has been verified. If the process stops between these two
+        // requests, resume safely from page 1 and let deduplication replay the
+        // already-written rows.
+        manifest.currentBefore = canProbeBoundary ? '' : nextBefore;
+        manifest.boundaryOverlap = canProbeBoundary ? 0 : nextBefore !== '' ? batchMinCount : 0;
         await saveCheckpoint(outputDir, {
           ...manifest,
           written: sink.count,
-          partial: (nextBefore !== '' && !exhaustedByServer) || qIdx + 1 < manifest.queries.length,
+          partial: canProbeBoundary || (nextBefore !== '' && !exhaustedByServer) || qIdx + 1 < manifest.queries.length,
           stoppedReason: 'running',
         });
 
@@ -493,7 +539,7 @@ async function runCollection({
           break;
         }
 
-        if (exhaustedByServer) {
+        if (exhaustedByServer && !canProbeBoundary) {
           // This query exhausted!
           manifest.currentBefore = '';
           manifest.boundaryOverlap = 0;

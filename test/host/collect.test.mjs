@@ -771,7 +771,9 @@ test('collect: hour-precision source with a truncated boundary saves rows and re
       const result = await startCollect({
         ...opts, client, args: { query: QUERY, fields: 'host', limit, format: 'jsonl' },
       });
-      const reason = fixture.fpoints ? 'fpoint-guard' : 'cursor-boundary';
+      const reason = fixture.fpoints
+        ? 'fpoint-guard'
+        : name === 'requested limit reached' ? 'limit' : 'cursor-boundary';
       assert.equal(result.partial, true);
       assert.equal(result.stoppedReason, reason);
       assert.equal(result.resumable, false);
@@ -779,14 +781,24 @@ test('collect: hour-precision source with a truncated boundary saves rows and re
       assert.equal(result.written, 100);
       assert.equal(result.fpointTripped, Boolean(fixture.fpoints));
       assert.equal(result.reportedConsumedFpoint, fixture.fpoints ?? 0);
-      assert.ok(result.warnings.some((warning) => warning.includes(BOUNDARY_HOUR)));
-      assert.deepEqual(requests, [{ query: QUERY, size: requestSize }]);
+      if (reason !== 'limit') {
+        assert.ok(result.warnings.some((warning) => warning.includes(BOUNDARY_HOUR)));
+      } else {
+        assert.equal(result.warnings.some((warning) => warning.includes(BOUNDARY_HOUR)), false);
+      }
+      const expectedRequests = reason === 'cursor-boundary' ? 2 : 1;
+      assert.equal(requests.length, expectedRequests);
+      assert.deepEqual(requests[0], { query: QUERY, size: requestSize });
+      if (expectedRequests === 2) {
+        assert.match(requests[1].query, /^\(title="fixture"\) && before="2026-11-19 01:00:01"$/u);
+      }
 
       const output = await readFile(result.path, 'utf8');
       const checkpoint = await readFile(result.metaPath, 'utf8');
       assert.deepEqual(output.trim().split('\n').map(JSON.parse), rows.slice(0, 100).map(([host]) => ({ host })));
       const manifest = JSON.parse(checkpoint);
-      assert.equal(manifest.cursorBoundary, BOUNDARY_HOUR);
+      if (reason !== 'limit') assert.equal(manifest.cursorBoundary, BOUNDARY_HOUR);
+      else assert.equal(manifest.cursorBoundary, '');
       assert.equal(manifest.currentBefore, '');
       assert.equal(manifest.boundaryOverlap, 0);
       const job = (await listDatasets(opts)).jobs.find((job) => job.jobId === result.jobId);
@@ -796,15 +808,54 @@ test('collect: hour-precision source with a truncated boundary saves rows and re
       await assert.rejects(() => resumeCollect({
         ...opts, client, args: { jobId: result.jobId, limit: 100 },
         resolveSource: () => assert.fail('blocked resume must not resolve credentials'),
-      }), /整点 2026-11-19 01:00:00.*此断点不可续拉/u);
-      assert.equal(requests.length, 1);
+      }), reason === 'limit' ? /已完成或无可续拉游标/u : /整点 2026-11-19 01:00:00.*此断点不可续拉/u);
+      assert.equal(requests.length, expectedRequests);
       assert.equal(await readFile(result.path, 'utf8'), output);
       assert.equal(await readFile(result.metaPath, 'utf8'), checkpoint);
     });
   }
 });
 
-test('collect: a resume that reaches an unverified hour persists the stop with its appended rows', async (t) => {
+test('collect: second-precision boundary probe continues without page-based pagination', async (t) => {
+  const opts = await localCollection(t);
+  const rows = Array.from({ length: 200 }, (_, i) => [
+    `strict-${i}.example.test`,
+    i < 99 ? '2026-11-20 10:00:17' : i === 99 ? BOUNDARY_HOUR
+      : `2026-11-18 19:${String(59 - Math.floor((i - 100) / 60)).padStart(2, '0')}:${String(59 - ((i - 100) % 60)).padStart(2, '0')}`,
+  ]);
+  const requests = [];
+  const client = createFofaClient({
+    fetchImpl: async (url) => {
+      const u = new URL(String(url));
+      const query = Buffer.from(u.searchParams.get('qbase64'), 'base64').toString('utf8');
+      const before = /before="([^"]+)"/u.exec(query)?.[1];
+      const eligible = before ? rows.filter((row) => row[1] < before) : rows;
+      requests.push(query);
+      const size = Number(u.searchParams.get('size'));
+      return Response.json({
+        error: false,
+        size: eligible.length,
+        consumed_fpoint: 0,
+        results: eligible.slice(0, size),
+      });
+    },
+  });
+  client.getCachedMaxExportRows = () => 100;
+  const result = await startCollect({
+    ...opts,
+    client,
+    profile: PROFILE,
+    key: 'strict-key-123',
+    args: { query: QUERY, fields: 'host', limit: 200, format: 'jsonl' },
+  });
+  assert.equal(result.written, 200);
+  assert.equal(result.stoppedReason, 'limit');
+  assert.equal(result.warnings.some((warning) => warning.includes(BOUNDARY_HOUR)), false);
+  assert.ok(requests.length >= 2);
+  assert.ok(requests.slice(1).some((query) => query.includes('before="2026-11-19 01:00:01"')));
+});
+
+test('collect: a resume that reaches an hour boundary honors its requested limit', async (t) => {
   const opts = await localCollection(t);
   const { client, requests } = hourlyFixtureClient([
     ['newer.example.test', '2026-11-20 10:00:17'],
@@ -814,12 +865,12 @@ test('collect: a resume that reaches an unverified hour persists the stop with i
   const start = await startCollect({ ...opts, client, args: { query: QUERY, fields: 'host', limit: 1 } });
   assert.equal(start.resumable, true);
   const result = await resumeCollect({ ...opts, client, args: { jobId: start.jobId, limit: 1 } });
-  assert.equal(result.stoppedReason, 'cursor-boundary');
+  assert.equal(result.stoppedReason, 'limit');
   assert.equal(result.newRows, 1);
   assert.equal(result.written, 2);
   assert.equal(result.resumable, false);
   const manifest = JSON.parse(await readFile(result.metaPath, 'utf8'));
-  assert.equal(manifest.cursorBoundary, BOUNDARY_HOUR);
+  assert.equal(manifest.cursorBoundary, '');
   assert.equal(manifest.currentBefore, '');
   assert.equal(requests.length, 2);
 });
