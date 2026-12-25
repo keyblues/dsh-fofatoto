@@ -13,13 +13,16 @@ const h = React.createElement;
 export function collectHead(t, model) {
   if (model.action === 'list') {
     const jobs = Array.isArray(model.jobs) ? model.jobs : [];
-    return { summary: t('tool.datasets'), suffix: `${jobs.length}` };
+    const total = model.totalJobs ?? jobs.length;
+    const suffix = total > jobs.length ? `${total} (${t('tool.preview')} ${jobs.length})` : String(total);
+    return { summary: t('tool.datasets'), suffix };
   }
   const prefix = profilePrefix(model);
   const written = Number.isInteger(model.written) ? `${model.written} ${t('tool.rows')}` : '';
   const base = model.query ? model.query : model.jobId || '';
   const summary = base ? clip(`${prefix}${base}`, 60) : prefix.trim();
-  const tag = model.action === 'transform' ? t('tool.zeroQuota') : model.partial ? t('tool.partial') : '';
+  const tag = model.sourcePartial ? t('tool.sourcePartial')
+    : model.action === 'transform' ? t('tool.zeroQuota') : model.partial ? t('tool.partial') : '';
   return {
     summary,
     suffix: [written, tag].filter(Boolean).join(' · '),
@@ -67,7 +70,7 @@ export function renderCollectBody({ t, model, openFile, copiedKey, onCopy }) {
   const total = Number(model.total || 0);
   const written = Number(model.written || 0);
   const pct = total > 0 ? Math.min(100, Math.round((written / total) * 100)) : model.partial ? 50 : 100;
-  const reasonTone = model.fpointTripped ? 'error' : model.partial ? 'warning' : 'success';
+  const reasonTone = model.fpointTripped ? 'error' : model.partial || model.sourcePartial ? 'warning' : 'success';
 
   const items = [
     [
@@ -87,13 +90,14 @@ export function renderCollectBody({ t, model, openFile, copiedKey, onCopy }) {
           t(`tool.reason.${model.stoppedReason}`) || model.stoppedReason || 'complete',
         ),
       ),
-      h(
+      model.action === 'transform' ? null : h(
         'div',
         { className: 'fft_progressWrap' },
         h('div', { className: 'fft_progressBar' }, h('div', { className: 'fft_progressFill', style: { width: `${pct}%` } })),
         h('span', { className: 'fft_progressText fft_mono' }, total > 0 ? `${written}/${total} (${pct}%)` : `${written}`),
       ),
       metricStripView([
+        model.action === 'transform' ? { label: t('tool.sourceRows'), value: total } : null,
         { label: t('tool.written'), value: `${written} ${t('tool.rows')}` },
         model.action !== 'transform' && hasValue(model.newRows) ? { label: t('tool.newRows'), value: model.newRows } : null,
         { label: t('tool.calls'), value: model.apiCalls ?? 0 },
@@ -129,6 +133,12 @@ export function renderCollectBody({ t, model, openFile, copiedKey, onCopy }) {
   ];
 
   const nodes = [detailsCard(items)];
+  if (model.sourcePartial) {
+    const reason = model.sourceStoppedReason ? ` (${t(`tool.reason.${model.sourceStoppedReason}`)})` : '';
+    nodes.push(cardNote(t('tool.sourcePartial') + reason, 'warn'));
+  }
+  if (model.missingKeyRows) nodes.push(cardNote(`${t('tool.missingKeyRows')} · ${model.missingKeyRows}`, 'warn'));
+  if (model.skippedEmptyRows) nodes.push(cardNote(`${t('tool.skippedEmptyRows')} · ${model.skippedEmptyRows}`, 'warn'));
   if (Array.isArray(model.warnings) && model.warnings.length > 0) {
     nodes.push(cardNote(model.warnings.join('；'), 'warn'));
   }

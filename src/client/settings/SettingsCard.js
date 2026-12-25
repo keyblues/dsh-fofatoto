@@ -6,7 +6,8 @@
  */
 
 import React from 'react';
-import { FIELD_PRESETS, PROJECT_URL } from '../../shared/constants.js';
+import { DEFAULT_BASE_URL, FIELD_PRESETS, PROJECT_URL } from '../../shared/constants.js';
+import { isOfficialBaseUrl, relayOptions } from '../../shared/endpoints.js';
 import { asText, requestJson, ROUTE_POLICY, ROUTE_PROFILE, ROUTE_STATE, ROUTE_TEST } from '../api.js';
 import { metricStripView } from '../components/CopyButton.js';
 import { makeTranslator } from '../i18n.js';
@@ -85,13 +86,10 @@ export function SettingsCard(props) {
       setSelectedId(pick.id);
       setCreatingNew(false);
       setNameDraft(pick.name || pick.id);
-      setBaseUrlDraft(pick.baseUrl || 'https://fofa.info');
+      setBaseUrlDraft(pick.baseUrl || DEFAULT_BASE_URL);
       setAccountEndpointDraft(pick.accountEndpoint || '');
       setHostCapDraft(pick.capabilities?.host || 'auto');
       setStatsCapDraft(pick.capabilities?.stats || 'auto');
-    }
-    if (nextState?.policy) {
-      setPolicyDraft({ ...nextState.policy });
     }
   }, [resetKeyDraft]);
 
@@ -103,6 +101,7 @@ export function SettingsCard(props) {
       (payload) => {
         if (signal.aborted) return;
         setState(payload);
+        if (payload.policy) setPolicyDraft({ ...payload.policy });
         syncFormFromState(payload, payload.activeProfile);
         setPhase('ready');
       },
@@ -129,7 +128,11 @@ export function SettingsCard(props) {
           setState(result);
         }
         const message = onSuccess(result);
-        if (message) setNotice({ tone: 'ok', text: message });
+        if (result.reconfigApplied === false) {
+          setNotice({ tone: 'warn', text: t('settings.sessionOnly') });
+        } else if (message) {
+          setNotice({ tone: 'ok', text: message });
+        }
       } catch (err) {
         if (!mounted.current) return;
         const accessError = accessErrorKey(err);
@@ -146,7 +149,7 @@ export function SettingsCard(props) {
         if (mounted.current) setBusy('');
       }
     },
-    [resetKeyDraft],
+    [resetKeyDraft, t],
   );
 
   if (phase === 'settings.sessionExpired' || phase === 'settings.accessDenied') {
@@ -165,38 +168,47 @@ export function SettingsCard(props) {
   const idle = ready && busy === '';
   const baseUrlClean = asText(baseUrlDraft);
   const baseUrlValid = isValidBaseUrl(baseUrlClean);
-  const isOfficialUrl = /^https?:\/\/(?:[a-z0-9-]+\.)*fofa\.info(?:[:/]|$)/iu.test(baseUrlClean);
+  const isOfficialUrl = isOfficialBaseUrl(baseUrlClean);
+  const relay = relayOptions(baseUrlClean, accountEndpointDraft, { host: hostCapDraft, stats: statsCapDraft });
   const keyClean = asText(keyDraft);
   const canSaveProfile = idle && baseUrlValid && (creatingNew ? keyClean !== '' || asText(nameDraft) !== '' : true);
   const canTest = idle && baseUrlValid && (keyClean !== '' || viewedProfile?.configured === true);
   const canClearKey = idle && !creatingNew && viewedProfile?.configured === true && viewedProfile?.source === 'credential';
   const canDeleteProfile = idle && !creatingNew && profiles.length > 1 && viewedProfile !== null;
 
-  function selectProfile(profile) {
-    setCreatingNew(false);
-    setConfirmKind('');
+  function invalidateTest() {
     setNotice(null);
     setTestResult(null);
-    resetKeyDraft();
-    setSelectedId(profile.id);
-    setNameDraft(profile.name || profile.id);
-    setBaseUrlDraft(profile.baseUrl || 'https://fofa.info');
-    setAccountEndpointDraft(profile.accountEndpoint || '');
-    setHostCapDraft(profile.capabilities?.host || 'auto');
-    setStatsCapDraft(profile.capabilities?.stats || 'auto');
+    setConfirmKind('');
+  }
+
+  function updateConnection(setDraft) {
+    return (event) => {
+      invalidateTest();
+      setDraft(event.target.value);
+    };
+  }
+
+  function changeBaseUrl(value) {
+    invalidateTest();
+    setBaseUrlDraft(value);
+    if (isOfficialBaseUrl(value)) {
+      setAccountEndpointDraft('');
+      setHostCapDraft('auto');
+      setStatsCapDraft('auto');
+    }
+  }
+
+  function selectProfile(profile) {
+    setNotice(null);
+    syncFormFromState(state, profile.id);
   }
 
   function startNewProfile() {
     setCreatingNew(true);
-    setConfirmKind('');
-    setNotice(null);
-    setTestResult(null);
     resetKeyDraft();
     setNameDraft('');
-    setBaseUrlDraft('https://fofa.info');
-    setAccountEndpointDraft('');
-    setHostCapDraft('auto');
-    setStatsCapDraft('auto');
+    changeBaseUrl(DEFAULT_BASE_URL);
   }
 
   function handleSaveProfile() {
@@ -207,15 +219,14 @@ export function SettingsCard(props) {
       id: creatingNew ? '' : viewedProfile?.id || '',
       name: asText(nameDraft),
       baseUrl: baseUrlClean,
-      accountEndpoint: asText(accountEndpointDraft),
-      capabilities: { host: hostCapDraft, stats: statsCapDraft },
+      ...relay,
       activate: creatingNew ? true : undefined,
     };
     if (keyClean !== '') body.apiKey = keyClean;
     void runAction('save', ROUTE_PROFILE, body, (res) => {
       const targetId = creatingNew ? res.activeProfile : viewedProfile?.id || res.activeProfile;
       syncFormFromState(res, targetId);
-      return res.reconfigApplied === false ? t('settings.endpointSavedRestart') : t('settings.saved');
+      return t('settings.saved');
     });
   }
 
@@ -235,8 +246,7 @@ export function SettingsCard(props) {
       id: creatingNew ? '' : viewedProfile?.id || '',
       creatingNew,
       baseUrl: baseUrlClean,
-      accountEndpoint: asText(accountEndpointDraft),
-      capabilities: { host: hostCapDraft, stats: statsCapDraft },
+      ...relay,
     };
     if (keyClean !== '') body.apiKey = keyClean;
     void runAction('test', ROUTE_TEST, body, (res) => {
@@ -286,9 +296,9 @@ export function SettingsCard(props) {
         syncFormFromState(res, res.activeProfile);
       } else {
         setShowKey(false);
-        if (res.policy) setPolicyDraft({ ...res.policy });
       }
-      return res.reconfigApplied === false ? t('settings.endpointSavedRestart') : t('settings.saved');
+      if (res.policy) setPolicyDraft({ ...res.policy });
+      return t('settings.saved');
     });
   }
 
@@ -381,15 +391,13 @@ export function SettingsCard(props) {
           h('input', {
             className: 'fft_input fft_inputWithBtn',
             type: showKey ? 'text' : 'password',
+            'aria-label': t('settings.keyLabel'),
             value: keyDraft,
             autoComplete: 'off',
             spellCheck: false,
             placeholder: t('settings.keyPlaceholder'),
             disabled: !idle,
-            onChange: (e) => {
-              setKeyDraft(e.target.value);
-              if (notice?.tone === 'error') setNotice(null);
-            },
+            onChange: updateConnection(setKeyDraft),
             onKeyDown: (e) => {
               if (e.key === 'Enter') handleSaveProfile();
             },
@@ -418,7 +426,7 @@ export function SettingsCard(props) {
               type: 'button',
               className: 'fft_presetChip',
               disabled: !idle,
-              onClick: () => setBaseUrlDraft('https://fofa.info'),
+              onClick: () => changeBaseUrl(DEFAULT_BASE_URL),
             },
             t('settings.presetOfficial'),
           ),
@@ -427,15 +435,13 @@ export function SettingsCard(props) {
           className: 'fft_input',
           type: 'text',
           inputMode: 'url',
+          'aria-label': t('settings.baseUrlLabel'),
           value: baseUrlDraft,
           autoComplete: 'off',
           spellCheck: false,
           placeholder: 'https://fofa.info',
           disabled: !idle,
-          onChange: (e) => {
-            setBaseUrlDraft(e.target.value);
-            if (notice?.tone === 'error') setNotice(null);
-          },
+          onChange: (e) => changeBaseUrl(e.target.value),
           onBlur: () => {
             if (baseUrlClean !== '' && !baseUrlValid) {
               setNotice({ tone: 'error', text: t('settings.invalidBaseUrl') });
@@ -464,7 +470,7 @@ export function SettingsCard(props) {
                     className: 'fft_select',
                     value: hostCapDraft,
                     disabled: !idle,
-                    onChange: (e) => setHostCapDraft(e.target.value),
+                    onChange: updateConnection(setHostCapDraft),
                   },
                   h('option', { value: 'auto' }, t('settings.capAuto')),
                   h('option', { value: 'enabled' }, t('settings.capEnabled')),
@@ -481,7 +487,7 @@ export function SettingsCard(props) {
                     className: 'fft_select',
                     value: statsCapDraft,
                     disabled: !idle,
-                    onChange: (e) => setStatsCapDraft(e.target.value),
+                    onChange: updateConnection(setStatsCapDraft),
                   },
                   h('option', { value: 'auto' }, t('settings.capAuto')),
                   h('option', { value: 'enabled' }, t('settings.capEnabled')),
@@ -500,7 +506,7 @@ export function SettingsCard(props) {
                 spellCheck: false,
                 placeholder: '{base_url}/api/v1/info/my?key={key}',
                 disabled: !idle,
-                onChange: (e) => setAccountEndpointDraft(e.target.value),
+                onChange: updateConnection(setAccountEndpointDraft),
               }),
             ),
           )
@@ -556,6 +562,7 @@ export function SettingsCard(props) {
             h('span', { className: 'fft_mono fft_receiptLatency' }, `${testResult.latencyMs ?? 0} ms`),
           ),
           metricStripView([
+            { label: t('receipt.accountHost'), value: testResult.accountHost, mono: true },
             { label: t('receipt.type'), value: testResult.account?.type === 'relay' ? t('tool.relay') : t('tool.standard') },
             { label: t('receipt.membership'), value: testResult.account?.membershipName || (testResult.account?.vipLevel != null ? `VIP ${testResult.account.vipLevel}` : null) },
             { label: t('receipt.today'), value: testResult.account?.todayRemaining },
@@ -578,6 +585,7 @@ export function SettingsCard(props) {
             {
               type: 'button',
               className: 'fft_advancedToggle',
+              'aria-expanded': showAdvanced,
               onClick: () => setShowAdvanced((v) => !v),
             },
             `${t('settings.advanced')} ${showAdvanced ? '▾' : '▸'}`,

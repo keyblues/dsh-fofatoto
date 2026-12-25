@@ -31,15 +31,12 @@ export function createJobId() {
 }
 
 /** Compute deduplication key for a row over `dedupFields`. */
-export function dedupKey(row, dedupFields) {
+export function dedupKey(row, dedupFields, { requireComplete = false } = {}) {
   const parts = [];
   for (const field of dedupFields) {
-    if (field === 'url') {
-      parts.push(buildUrl(row));
-      continue;
-    }
-    const value = row?.[field];
-    parts.push(value === null || value === undefined ? '' : typeof value === 'string' ? value : String(value));
+    const value = field === 'url' ? buildUrl(row) : String(row?.[field] ?? '');
+    if (requireComplete && value.trim() === '') return null;
+    parts.push(value);
   }
   return parts.join('\u0001');
 }

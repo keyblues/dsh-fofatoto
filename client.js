@@ -137,6 +137,32 @@ __def("shared/constants", (exports, __req) => {
   exports.COLLECT_FORMATS = COLLECT_FORMATS;
 });
 
+__def("shared/endpoints", (exports, __req) => {
+  const { CAPABILITY_MODES } = __req("shared/constants");
+
+  function isOfficialBaseUrl(baseUrl) {
+    try {
+      const host = new URL(baseUrl).hostname.toLowerCase();
+      return host === 'fofa.info' || host.endsWith('.fofa.info');
+    } catch {
+      return false;
+    }
+  }
+
+  /** A hidden relay endpoint must never override the official account URL. */
+  function relayOptions(baseUrl, accountEndpoint, capabilities) {
+    const relay = !isOfficialBaseUrl(baseUrl);
+    const mode = (value) => relay && CAPABILITY_MODES.includes(value) ? value : 'auto';
+    return {
+      accountEndpoint: relay && typeof accountEndpoint === 'string' ? accountEndpoint.trim() : '',
+      capabilities: { host: mode(capabilities?.host), stats: mode(capabilities?.stats) },
+    };
+  }
+
+  exports.isOfficialBaseUrl = isOfficialBaseUrl;
+  exports.relayOptions = relayOptions;
+});
+
 __def("shared/fields", (exports, __req) => {
   /**
    * Shared FOFA field catalog, tier validation, URL synthesis, and size clamping.
@@ -660,7 +686,7 @@ __def("client/i18n", (exports, __req) => {
       'settings.deleted': 'Profile deleted.',
       'settings.testOk': 'Connection OK',
       'settings.invalidBaseUrl': 'Enter a full HTTP or HTTPS URL.',
-      'settings.endpointSavedRestart': 'Saved live. Restart Harness if persisted config requires reload.',
+      'settings.sessionOnly': 'This configuration change is temporary. It will be lost when Harness restarts.',
       'settings.overriddenHint': 'Notice: plugin config apiKey overrides Harness credentials.',
       'settings.advanced': 'Advanced policy',
       'settings.defaultPreset': 'Default field preset',
@@ -680,6 +706,7 @@ __def("client/i18n", (exports, __req) => {
       'settings.hintGenerate': 'Find your key in your FOFA account or relay dashboard.',
       'settings.project': 'fofatoto project',
       'receipt.latency': 'Latency',
+      'receipt.accountHost': 'Account host',
       'receipt.type': 'Type',
       'receipt.membership': 'Tier',
       'receipt.today': 'Today left',
@@ -705,11 +732,11 @@ __def("client/i18n", (exports, __req) => {
       'tool.live': 'live',
       'tool.fallback': 'local fallback',
       'tool.zeroQuota': '0 quota local transform',
-      'tool.fpointAlert': 'Warning: upstream reported F-point consumption; collection halted safely.',
+      'tool.fpointAlert': 'The service reported F-point consumption. Further requests stopped.',
       'tool.copy': 'Copy',
       'tool.copied': 'Copied',
       'tool.copyQuery': 'Copy query',
-      'tool.copyTargets': 'Copy targets',
+      'tool.copyTargets': 'Copy preview targets',
       'tool.filterPlaceholder': 'Filter preview rows…',
       'tool.hit': 'matches',
       'tool.rows': 'rows',
@@ -728,6 +755,11 @@ __def("client/i18n", (exports, __req) => {
       'tool.cursor': 'cursor',
       'tool.noRows': 'No matching rows.',
       'tool.partial': 'partial',
+      'tool.more': 'more',
+      'tool.sourceRows': 'Source rows',
+      'tool.sourcePartial': 'Source dataset incomplete',
+      'tool.missingKeyRows': 'Rows excluded from deduplication due to missing keys',
+      'tool.skippedEmptyRows': 'Empty TXT rows skipped',
       'tool.spilled': 'Full results saved to disk.',
       'tool.resumeHint': 'Resume anytime with action="resume" and this jobId.',
       'tool.datasets': 'workspace datasets',
@@ -796,7 +828,7 @@ __def("client/i18n", (exports, __req) => {
       'settings.deleted': '配置源已删除。',
       'settings.testOk': '连接正常',
       'settings.invalidBaseUrl': '请输入完整的 HTTP 或 HTTPS 地址。',
-      'settings.endpointSavedRestart': '已实时生效；若需写入文件请检查持久化权限。',
+      'settings.sessionOnly': '配置变更仅本次运行生效，未写入配置文件，重启后将恢复原配置。',
       'settings.overriddenHint': '提示：当前配置中的 apiKey 正在覆盖 Harness 凭据库条目。',
       'settings.advanced': '高级策略配置',
       'settings.defaultPreset': '默认字段预设',
@@ -816,6 +848,7 @@ __def("client/i18n", (exports, __req) => {
       'settings.hintGenerate': '在 FOFA 个人中心或中转站控制台获取 API Key。',
       'settings.project': 'fofatoto 源码',
       'receipt.latency': '延迟',
+      'receipt.accountHost': '账号校验地址',
       'receipt.type': '类型',
       'receipt.membership': '等级',
       'receipt.today': '今日剩余',
@@ -841,11 +874,11 @@ __def("client/i18n", (exports, __req) => {
       'tool.live': '实时查询',
       'tool.fallback': '本地样本回退',
       'tool.zeroQuota': '0 额度本地加工',
-      'tool.fpointAlert': '告警：服务端回报消耗了 F 点，已触发熔断并保存已获取数据。',
+      'tool.fpointAlert': '服务端报告消耗了 F 点，已停止后续请求。',
       'tool.copy': '复制',
       'tool.copied': '已复制',
       'tool.copyQuery': '复制语句',
-      'tool.copyTargets': '复制目标',
+      'tool.copyTargets': '复制预览目标',
       'tool.filterPlaceholder': '过滤预览结果…',
       'tool.hit': '命中',
       'tool.rows': '条',
@@ -864,6 +897,11 @@ __def("client/i18n", (exports, __req) => {
       'tool.cursor': '时间游标',
       'tool.noRows': '暂无匹配结果。',
       'tool.partial': '部分完成',
+      'tool.more': '个未展示',
+      'tool.sourceRows': '源文件行数',
+      'tool.sourcePartial': '源数据集未完成',
+      'tool.missingKeyRows': '缺少去重字段，未参与去重的行数',
+      'tool.skippedEmptyRows': 'TXT 跳过的空值行数',
       'tool.spilled': '完整结果已落盘。',
       'tool.resumeHint': '可凭 jobId 调用 action="resume" 继续采集。',
       'tool.datasets': '工作区数据集',
@@ -1203,7 +1241,8 @@ __def("client/settings/SettingsCard", (exports, __req) => {
    */
 
   const React = __React;
-  const { FIELD_PRESETS, PROJECT_URL } = __req("shared/constants");
+  const { DEFAULT_BASE_URL, FIELD_PRESETS, PROJECT_URL } = __req("shared/constants");
+  const { isOfficialBaseUrl, relayOptions } = __req("shared/endpoints");
   const { asText, requestJson, ROUTE_POLICY, ROUTE_PROFILE, ROUTE_STATE, ROUTE_TEST } = __req("client/api");
   const { metricStripView } = __req("client/components/CopyButton");
   const { makeTranslator } = __req("client/i18n");
@@ -1282,13 +1321,10 @@ __def("client/settings/SettingsCard", (exports, __req) => {
         setSelectedId(pick.id);
         setCreatingNew(false);
         setNameDraft(pick.name || pick.id);
-        setBaseUrlDraft(pick.baseUrl || 'https://fofa.info');
+        setBaseUrlDraft(pick.baseUrl || DEFAULT_BASE_URL);
         setAccountEndpointDraft(pick.accountEndpoint || '');
         setHostCapDraft(pick.capabilities?.host || 'auto');
         setStatsCapDraft(pick.capabilities?.stats || 'auto');
-      }
-      if (nextState?.policy) {
-        setPolicyDraft({ ...nextState.policy });
       }
     }, [resetKeyDraft]);
 
@@ -1300,6 +1336,7 @@ __def("client/settings/SettingsCard", (exports, __req) => {
         (payload) => {
           if (signal.aborted) return;
           setState(payload);
+          if (payload.policy) setPolicyDraft({ ...payload.policy });
           syncFormFromState(payload, payload.activeProfile);
           setPhase('ready');
         },
@@ -1326,7 +1363,11 @@ __def("client/settings/SettingsCard", (exports, __req) => {
             setState(result);
           }
           const message = onSuccess(result);
-          if (message) setNotice({ tone: 'ok', text: message });
+          if (result.reconfigApplied === false) {
+            setNotice({ tone: 'warn', text: t('settings.sessionOnly') });
+          } else if (message) {
+            setNotice({ tone: 'ok', text: message });
+          }
         } catch (err) {
           if (!mounted.current) return;
           const accessError = accessErrorKey(err);
@@ -1343,7 +1384,7 @@ __def("client/settings/SettingsCard", (exports, __req) => {
           if (mounted.current) setBusy('');
         }
       },
-      [resetKeyDraft],
+      [resetKeyDraft, t],
     );
 
     if (phase === 'settings.sessionExpired' || phase === 'settings.accessDenied') {
@@ -1362,38 +1403,47 @@ __def("client/settings/SettingsCard", (exports, __req) => {
     const idle = ready && busy === '';
     const baseUrlClean = asText(baseUrlDraft);
     const baseUrlValid = isValidBaseUrl(baseUrlClean);
-    const isOfficialUrl = /^https?:\/\/(?:[a-z0-9-]+\.)*fofa\.info(?:[:/]|$)/iu.test(baseUrlClean);
+    const isOfficialUrl = isOfficialBaseUrl(baseUrlClean);
+    const relay = relayOptions(baseUrlClean, accountEndpointDraft, { host: hostCapDraft, stats: statsCapDraft });
     const keyClean = asText(keyDraft);
     const canSaveProfile = idle && baseUrlValid && (creatingNew ? keyClean !== '' || asText(nameDraft) !== '' : true);
     const canTest = idle && baseUrlValid && (keyClean !== '' || viewedProfile?.configured === true);
     const canClearKey = idle && !creatingNew && viewedProfile?.configured === true && viewedProfile?.source === 'credential';
     const canDeleteProfile = idle && !creatingNew && profiles.length > 1 && viewedProfile !== null;
 
-    function selectProfile(profile) {
-      setCreatingNew(false);
-      setConfirmKind('');
+    function invalidateTest() {
       setNotice(null);
       setTestResult(null);
-      resetKeyDraft();
-      setSelectedId(profile.id);
-      setNameDraft(profile.name || profile.id);
-      setBaseUrlDraft(profile.baseUrl || 'https://fofa.info');
-      setAccountEndpointDraft(profile.accountEndpoint || '');
-      setHostCapDraft(profile.capabilities?.host || 'auto');
-      setStatsCapDraft(profile.capabilities?.stats || 'auto');
+      setConfirmKind('');
+    }
+
+    function updateConnection(setDraft) {
+      return (event) => {
+        invalidateTest();
+        setDraft(event.target.value);
+      };
+    }
+
+    function changeBaseUrl(value) {
+      invalidateTest();
+      setBaseUrlDraft(value);
+      if (isOfficialBaseUrl(value)) {
+        setAccountEndpointDraft('');
+        setHostCapDraft('auto');
+        setStatsCapDraft('auto');
+      }
+    }
+
+    function selectProfile(profile) {
+      setNotice(null);
+      syncFormFromState(state, profile.id);
     }
 
     function startNewProfile() {
       setCreatingNew(true);
-      setConfirmKind('');
-      setNotice(null);
-      setTestResult(null);
       resetKeyDraft();
       setNameDraft('');
-      setBaseUrlDraft('https://fofa.info');
-      setAccountEndpointDraft('');
-      setHostCapDraft('auto');
-      setStatsCapDraft('auto');
+      changeBaseUrl(DEFAULT_BASE_URL);
     }
 
     function handleSaveProfile() {
@@ -1404,15 +1454,14 @@ __def("client/settings/SettingsCard", (exports, __req) => {
         id: creatingNew ? '' : viewedProfile?.id || '',
         name: asText(nameDraft),
         baseUrl: baseUrlClean,
-        accountEndpoint: asText(accountEndpointDraft),
-        capabilities: { host: hostCapDraft, stats: statsCapDraft },
+        ...relay,
         activate: creatingNew ? true : undefined,
       };
       if (keyClean !== '') body.apiKey = keyClean;
       void runAction('save', ROUTE_PROFILE, body, (res) => {
         const targetId = creatingNew ? res.activeProfile : viewedProfile?.id || res.activeProfile;
         syncFormFromState(res, targetId);
-        return res.reconfigApplied === false ? t('settings.endpointSavedRestart') : t('settings.saved');
+        return t('settings.saved');
       });
     }
 
@@ -1432,8 +1481,7 @@ __def("client/settings/SettingsCard", (exports, __req) => {
         id: creatingNew ? '' : viewedProfile?.id || '',
         creatingNew,
         baseUrl: baseUrlClean,
-        accountEndpoint: asText(accountEndpointDraft),
-        capabilities: { host: hostCapDraft, stats: statsCapDraft },
+        ...relay,
       };
       if (keyClean !== '') body.apiKey = keyClean;
       void runAction('test', ROUTE_TEST, body, (res) => {
@@ -1483,9 +1531,9 @@ __def("client/settings/SettingsCard", (exports, __req) => {
           syncFormFromState(res, res.activeProfile);
         } else {
           setShowKey(false);
-          if (res.policy) setPolicyDraft({ ...res.policy });
         }
-        return res.reconfigApplied === false ? t('settings.endpointSavedRestart') : t('settings.saved');
+        if (res.policy) setPolicyDraft({ ...res.policy });
+        return t('settings.saved');
       });
     }
 
@@ -1578,15 +1626,13 @@ __def("client/settings/SettingsCard", (exports, __req) => {
             h('input', {
               className: 'fft_input fft_inputWithBtn',
               type: showKey ? 'text' : 'password',
+              'aria-label': t('settings.keyLabel'),
               value: keyDraft,
               autoComplete: 'off',
               spellCheck: false,
               placeholder: t('settings.keyPlaceholder'),
               disabled: !idle,
-              onChange: (e) => {
-                setKeyDraft(e.target.value);
-                if (notice?.tone === 'error') setNotice(null);
-              },
+              onChange: updateConnection(setKeyDraft),
               onKeyDown: (e) => {
                 if (e.key === 'Enter') handleSaveProfile();
               },
@@ -1615,7 +1661,7 @@ __def("client/settings/SettingsCard", (exports, __req) => {
                 type: 'button',
                 className: 'fft_presetChip',
                 disabled: !idle,
-                onClick: () => setBaseUrlDraft('https://fofa.info'),
+                onClick: () => changeBaseUrl(DEFAULT_BASE_URL),
               },
               t('settings.presetOfficial'),
             ),
@@ -1624,15 +1670,13 @@ __def("client/settings/SettingsCard", (exports, __req) => {
             className: 'fft_input',
             type: 'text',
             inputMode: 'url',
+            'aria-label': t('settings.baseUrlLabel'),
             value: baseUrlDraft,
             autoComplete: 'off',
             spellCheck: false,
             placeholder: 'https://fofa.info',
             disabled: !idle,
-            onChange: (e) => {
-              setBaseUrlDraft(e.target.value);
-              if (notice?.tone === 'error') setNotice(null);
-            },
+            onChange: (e) => changeBaseUrl(e.target.value),
             onBlur: () => {
               if (baseUrlClean !== '' && !baseUrlValid) {
                 setNotice({ tone: 'error', text: t('settings.invalidBaseUrl') });
@@ -1661,7 +1705,7 @@ __def("client/settings/SettingsCard", (exports, __req) => {
                       className: 'fft_select',
                       value: hostCapDraft,
                       disabled: !idle,
-                      onChange: (e) => setHostCapDraft(e.target.value),
+                      onChange: updateConnection(setHostCapDraft),
                     },
                     h('option', { value: 'auto' }, t('settings.capAuto')),
                     h('option', { value: 'enabled' }, t('settings.capEnabled')),
@@ -1678,7 +1722,7 @@ __def("client/settings/SettingsCard", (exports, __req) => {
                       className: 'fft_select',
                       value: statsCapDraft,
                       disabled: !idle,
-                      onChange: (e) => setStatsCapDraft(e.target.value),
+                      onChange: updateConnection(setStatsCapDraft),
                     },
                     h('option', { value: 'auto' }, t('settings.capAuto')),
                     h('option', { value: 'enabled' }, t('settings.capEnabled')),
@@ -1697,7 +1741,7 @@ __def("client/settings/SettingsCard", (exports, __req) => {
                   spellCheck: false,
                   placeholder: '{base_url}/api/v1/info/my?key={key}',
                   disabled: !idle,
-                  onChange: (e) => setAccountEndpointDraft(e.target.value),
+                  onChange: updateConnection(setAccountEndpointDraft),
                 }),
               ),
             )
@@ -1753,6 +1797,7 @@ __def("client/settings/SettingsCard", (exports, __req) => {
               h('span', { className: 'fft_mono fft_receiptLatency' }, `${testResult.latencyMs ?? 0} ms`),
             ),
             metricStripView([
+              { label: t('receipt.accountHost'), value: testResult.accountHost, mono: true },
               { label: t('receipt.type'), value: testResult.account?.type === 'relay' ? t('tool.relay') : t('tool.standard') },
               { label: t('receipt.membership'), value: testResult.account?.membershipName || (testResult.account?.vipLevel != null ? `VIP ${testResult.account.vipLevel}` : null) },
               { label: t('receipt.today'), value: testResult.account?.todayRemaining },
@@ -1775,6 +1820,7 @@ __def("client/settings/SettingsCard", (exports, __req) => {
               {
                 type: 'button',
                 className: 'fft_advancedToggle',
+                'aria-expanded': showAdvanced,
                 onClick: () => setShowAdvanced((v) => !v),
               },
               `${t('settings.advanced')} ${showAdvanced ? '▾' : '▸'}`,
@@ -2023,7 +2069,7 @@ __def("client/cards/ToolShell", (exports, __req) => {
   }
 
   function contentSpilled(block) {
-    return /Full formatted result stored at|结果已落盘|spill/iu.test(blockText(block));
+    return /^\s*(?:Full formatted result stored at\s+\S|(?:完整)?结果已落盘(?:[：:。\s]|$))/imu.test(blockText(block));
   }
 
   function blockValue(block) {
@@ -2399,7 +2445,7 @@ __def("client/cards/StatusCard", (exports, __req) => {
             h('span', null, `${d.written} ${t('tool.rows')} · ${d.format} · ${clip(d.query, 44)}`),
           ),
         ),
-        totalDatasets > 5 ? h('div', { className: 'fft_detailsSubtitle' }, `+${totalDatasets - 5} more`) : null,
+        totalDatasets > 5 ? h('div', { className: 'fft_detailsSubtitle' }, `+${totalDatasets - 5} ${t('tool.more')}`) : null,
       ]);
     }
 
@@ -2457,6 +2503,15 @@ __def("client/cards/ScoutCard", (exports, __req) => {
       ]);
     }
 
+    function finish() {
+      nodes.push(detailsCard(items));
+      if (Array.isArray(model.warnings) && model.warnings.length > 0) {
+        nodes.push(cardNote(model.warnings.join('；'), 'warn'));
+      }
+      if (model.fpointTripped) nodes.push(cardNote(t('tool.fpointAlert'), 'warn'));
+      return nodes;
+    }
+
     if (model.mode === 'count') {
       if (model.profile?.multiProfile === true) {
         items.push([
@@ -2482,11 +2537,7 @@ __def("client/cards/ScoutCard", (exports, __req) => {
           !entry.ok && entry.error ? h('div', { className: 'fft_detailsSubtitle' }, entry.error) : null,
         ]);
       }
-      nodes.push(detailsCard(items));
-      if (Array.isArray(model.warnings) && model.warnings.length > 0) {
-        nodes.push(cardNote(model.warnings.join('；'), 'warn'));
-      }
-      return nodes;
+      return finish();
     }
 
     if (model.mode === 'stats') {
@@ -2511,12 +2562,7 @@ __def("client/cards/ScoutCard", (exports, __req) => {
         .filter(([, list]) => Array.isArray(list) && list.length > 0)
         .map(([dim, list]) => barChartView({ title: dim, buckets: list }));
       if (charts.length > 0) items.push([h('div', { className: 'fft_chartsGrid' }, ...charts)]);
-      nodes.push(detailsCard(items));
-      if (Array.isArray(model.warnings) && model.warnings.length > 0) {
-        nodes.push(cardNote(model.warnings.join('；'), 'warn'));
-      }
-      if (model.fpointTripped) nodes.push(cardNote(t('tool.fpointAlert'), 'warn'));
-      return nodes;
+      return finish();
     }
 
     // host mode
@@ -2553,9 +2599,7 @@ __def("client/cards/ScoutCard", (exports, __req) => {
           )
         : null,
     ]);
-    nodes.push(detailsCard(items));
-    if (model.fpointTripped) nodes.push(cardNote(t('tool.fpointAlert'), 'warn'));
-    return nodes;
+    return finish();
   }
 
   exports.scoutHead = scoutHead;
@@ -2597,13 +2641,14 @@ __def("client/cards/QueryCard", (exports, __req) => {
       ? rows
       : rows.filter((r) => cols.some((c) => String(r?.[c] ?? '').toLowerCase().includes(needle)));
 
-    const targetText = visible
+    const preview = visible.slice(0, 20);
+    const targetText = preview
       .map((r) => r?.url || r?.host || r?.ip || '')
       .filter(Boolean)
       .join('\n');
     const totalRows = hasValue(model.rowCount) ? Number(model.rowCount) : rows.length;
-    const rowSummary = totalRows > rows.length
-      ? `${t('tool.rows')} ${totalRows} (${t('tool.preview')} ${rows.length})`
+    const rowSummary = totalRows > preview.length
+      ? `${t('tool.rows')} ${totalRows} (${t('tool.preview')} ${preview.length})`
       : `${t('tool.rows')} ${totalRows}`;
     const reportedFpt = model.costReceipt?.reportedConsumedFpoint;
     const fptText = model.fpointTripped ? `⚠ ${reportedFpt ?? '>0'} F-pt` : '0 F-pt';
@@ -2662,11 +2707,12 @@ __def("client/cards/QueryCard", (exports, __req) => {
         h('input', {
           className: 'fft_filterInput',
           type: 'text',
+          'aria-label': t('tool.filterPlaceholder'),
           value: filterText,
           placeholder: t('tool.filterPlaceholder'),
           onChange: (e) => setFilterText(e.target.value),
         }),
-        visible.length === 0
+        preview.length === 0
           ? h('div', { className: 'fft_detailsDescription' }, t('tool.noRows'))
           : h(
               'div',
@@ -2682,7 +2728,7 @@ __def("client/cards/QueryCard", (exports, __req) => {
                 h(
                   'tbody',
                   null,
-                  ...visible.slice(0, 20).map((row, idx) =>
+                  ...preview.map((row, idx) =>
                     h(
                       'tr',
                       { key: idx },
@@ -2725,13 +2771,16 @@ __def("client/cards/CollectCard", (exports, __req) => {
   function collectHead(t, model) {
     if (model.action === 'list') {
       const jobs = Array.isArray(model.jobs) ? model.jobs : [];
-      return { summary: t('tool.datasets'), suffix: `${jobs.length}` };
+      const total = model.totalJobs ?? jobs.length;
+      const suffix = total > jobs.length ? `${total} (${t('tool.preview')} ${jobs.length})` : String(total);
+      return { summary: t('tool.datasets'), suffix };
     }
     const prefix = profilePrefix(model);
     const written = Number.isInteger(model.written) ? `${model.written} ${t('tool.rows')}` : '';
     const base = model.query ? model.query : model.jobId || '';
     const summary = base ? clip(`${prefix}${base}`, 60) : prefix.trim();
-    const tag = model.action === 'transform' ? t('tool.zeroQuota') : model.partial ? t('tool.partial') : '';
+    const tag = model.sourcePartial ? t('tool.sourcePartial')
+      : model.action === 'transform' ? t('tool.zeroQuota') : model.partial ? t('tool.partial') : '';
     return {
       summary,
       suffix: [written, tag].filter(Boolean).join(' · '),
@@ -2779,7 +2828,7 @@ __def("client/cards/CollectCard", (exports, __req) => {
     const total = Number(model.total || 0);
     const written = Number(model.written || 0);
     const pct = total > 0 ? Math.min(100, Math.round((written / total) * 100)) : model.partial ? 50 : 100;
-    const reasonTone = model.fpointTripped ? 'error' : model.partial ? 'warning' : 'success';
+    const reasonTone = model.fpointTripped ? 'error' : model.partial || model.sourcePartial ? 'warning' : 'success';
 
     const items = [
       [
@@ -2799,13 +2848,14 @@ __def("client/cards/CollectCard", (exports, __req) => {
             t(`tool.reason.${model.stoppedReason}`) || model.stoppedReason || 'complete',
           ),
         ),
-        h(
+        model.action === 'transform' ? null : h(
           'div',
           { className: 'fft_progressWrap' },
           h('div', { className: 'fft_progressBar' }, h('div', { className: 'fft_progressFill', style: { width: `${pct}%` } })),
           h('span', { className: 'fft_progressText fft_mono' }, total > 0 ? `${written}/${total} (${pct}%)` : `${written}`),
         ),
         metricStripView([
+          model.action === 'transform' ? { label: t('tool.sourceRows'), value: total } : null,
           { label: t('tool.written'), value: `${written} ${t('tool.rows')}` },
           model.action !== 'transform' && hasValue(model.newRows) ? { label: t('tool.newRows'), value: model.newRows } : null,
           { label: t('tool.calls'), value: model.apiCalls ?? 0 },
@@ -2841,6 +2891,12 @@ __def("client/cards/CollectCard", (exports, __req) => {
     ];
 
     const nodes = [detailsCard(items)];
+    if (model.sourcePartial) {
+      const reason = model.sourceStoppedReason ? ` (${t(`tool.reason.${model.sourceStoppedReason}`)})` : '';
+      nodes.push(cardNote(t('tool.sourcePartial') + reason, 'warn'));
+    }
+    if (model.missingKeyRows) nodes.push(cardNote(`${t('tool.missingKeyRows')} · ${model.missingKeyRows}`, 'warn'));
+    if (model.skippedEmptyRows) nodes.push(cardNote(`${t('tool.skippedEmptyRows')} · ${model.skippedEmptyRows}`, 'warn'));
     if (Array.isArray(model.warnings) && model.warnings.length > 0) {
       nodes.push(cardNote(model.warnings.join('；'), 'warn'));
     }
@@ -2994,4 +3050,4 @@ __def("client/index", (exports, __req) => {
 
     return __req('client/index').default;
   },
-}))("/* dsh-fofatoto v1.0 stylesheet — strictly uses DSH host theme tokens (--dsw-*, --dsh-*, --ds-*) */\n\n.fft_summary { color: var(--dsw-alias-label-secondary); font-size: inherit; }\n.fft_card { display: grid; gap: 10px; max-width: 100%; }\n.fft_cardHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }\n.fft_cardTitle { font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary); }\n\n.fft_profileBar { display: flex; flex-wrap: wrap; gap: 6px; }\n.fft_profileTab {\n  display: inline-flex; align-items: center; gap: 6px;\n  padding: 4px 10px; border-radius: var(--dsw-radius-sm);\n  border: 1px solid var(--dsw-alias-border-l2);\n  background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary);\n  font: inherit; font-size: 12px; cursor: pointer;\n}\n.fft_profileTab[data-selected=true] {\n  border-color: var(--dsw-alias-brand-primary);\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-interactive-bg-hover);\n}\n.fft_addProfileTab { border-style: dashed; }\n.fft_activeDot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-success-primary); }\n\n.fft_statusRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }\n.fft_activeLabel { font-size: 11px; color: var(--dsw-alias-state-success-primary); }\n.fft_linkBtn { background: none; border: none; padding: 0; color: var(--dsw-alias-brand-primary); font: inherit; font-size: 12px; cursor: pointer; }\n.fft_linkBtn:hover { text-decoration: underline; }\n\n.fft_chip {\n  box-sizing: border-box; border-radius: 999px;\n  color: var(--dsw-alias-label-tertiary); background: var(--dsw-alias-interactive-bg-hover);\n  white-space: nowrap; font-size: 11px; line-height: 18px; padding: 1px 8px; border: none; justify-self: start;\n}\n.fft_chip[data-tone=ok] { color: var(--dsw-alias-state-success-primary); }\n.fft_chip[data-tone=error] { color: var(--dsw-alias-state-error-primary); }\n\n.fft_formGrid { display: grid; gap: 8px; }\n.fft_field { display: grid; gap: 5px; }\n.fft_fieldLabelRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }\n.fft_fieldLabel { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }\n.fft_subLabel { color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; }\n.fft_presetChip {\n  border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px;\n  background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary);\n  font: inherit; font-size: 11px; padding: 1px 8px; cursor: pointer;\n}\n.fft_presetChip:hover:enabled { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-brand-primary); }\n\n.fft_inputWrap { position: relative; display: flex; align-items: center; }\n.fft_input, .fft_select {\n  box-sizing: border-box; width: 100%; border-radius: var(--dsw-radius-sm);\n  border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base);\n  color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 20px; padding: 6px 10px;\n}\n.fft_inputWithBtn { padding-right: 52px; }\n.fft_inlineToggle {\n  position: absolute; right: 6px; border: none; background: transparent;\n  color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 11px; cursor: pointer; padding: 2px 6px;\n}\n.fft_inlineToggle:hover { color: var(--dsw-alias-label-primary); }\n.fft_input:focus, .fft_select:focus { outline: none; border-color: var(--dsw-alias-brand-primary); }\n.fft_input::placeholder { color: var(--dsw-alias-label-tertiary); }\n.fft_input:disabled, .fft_select:disabled { opacity: .6; }\n\n.fft_relayBox {\n  display: grid; gap: 8px; padding: 8px 10px;\n  border-radius: var(--dsw-radius-sm); border: 1px solid var(--dsw-alias-border-l2);\n  background: var(--dsw-alias-markdown-code-block);\n}\n.fft_twoCol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }\n\n.fft_actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 2px; }\n.fft_confirmGroup { display: inline-flex; align-items: center; gap: 6px; }\n.fft_button {\n  box-sizing: border-box; border-radius: var(--dsw-radius-sm);\n  color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-interactive-bg-hover);\n  border: none; cursor: pointer; font: inherit; font-size: 12px; line-height: 18px; padding: 5px 12px;\n}\n.fft_button:hover:enabled { color: var(--dsw-alias-label-primary); }\n.fft_button:disabled { cursor: default; opacity: .5; }\n.fft_primary { color: var(--dsw-alias-label-primary); font-weight: 500; }\n.fft_danger { color: var(--dsw-alias-state-error-primary); }\n\n.fft_notice { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); word-break: break-word; }\n.fft_notice[data-tone=ok] { color: var(--dsw-alias-state-success-primary); }\n.fft_notice[data-tone=error] { color: var(--dsw-alias-state-error-primary); }\n.fft_warnText { margin: 0; font-size: 11px; color: var(--dsw-alias-state-warn-primary); }\n\n.fft_receiptCard {\n  display: grid; gap: 8px; padding: 10px 12px;\n  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-sm);\n  background: var(--dsw-alias-markdown-code-block);\n}\n.fft_receiptHead { display: flex; align-items: center; justify-content: space-between; }\n.fft_receiptLatency { font-size: 11px; color: var(--dsw-alias-label-tertiary); }\n\n.fft_advancedWrap { border-top: 1px solid var(--dsw-alias-border-l2); padding-top: 8px; display: grid; gap: 8px; }\n.fft_advancedToggle {\n  justify-self: start; border: none; background: transparent; padding: 0;\n  color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; cursor: pointer;\n}\n.fft_advancedToggle:hover { color: var(--dsw-alias-label-primary); }\n.fft_advancedBody { display: grid; gap: 8px; }\n.fft_checkRow { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); cursor: pointer; }\n\n.fft_hint { color: var(--dsw-alias-label-tertiary); margin: 0; font-size: 11px; line-height: 1.6; }\n.fft_link { color: var(--dsw-alias-brand-primary); text-decoration: none; justify-self: start; }\n.fft_link:hover { text-decoration: underline; }\n\n/* Conversation tool cards (DSH ToolRow / DisclosureRow contract) */\n.fft_root { display: flex; flex-direction: column; }\n.fft_visuallyHidden { clip: rect(0 0 0 0); white-space: nowrap; width: 1px; height: 1px; position: absolute; overflow: hidden; }\n.fft_disclosure { display: flex; flex-direction: column; width: 100%; min-width: 0; }\n.fft_headRow { display: flex; align-items: center; min-width: 0; }\n.fft_row {\n  flex: 1 1 auto; position: relative; overflow: hidden; display: flex; align-items: center;\n  height: calc(24px + var(--dsh-content-font-delta, 0px)); min-width: 0;\n  color: var(--dsw-alias-label-tertiary); transition: color .1s ease;\n}\n.fft_row[data-expandable] { cursor: pointer; }\n.fft_row:hover { color: var(--dsw-alias-label-secondary); }\n.fft_leading {\n  position: relative; flex: none;\n  width: calc(16px + var(--dsh-content-font-delta, 0px));\n  height: calc(16px + var(--dsh-content-font-delta, 0px));\n  display: inline-flex; align-items: center; justify-content: center;\n  margin-right: 6px; padding: 0; border: none; background: none; color: inherit;\n}\n.fft_leading svg:not([data-state]) {\n  width: calc(14px + var(--dsh-content-font-delta, 0px));\n  height: calc(14px + var(--dsh-content-font-delta, 0px));\n}\n.fft_iconIdle { display: inline-flex; opacity: 1; transition: opacity .1s ease; }\n.fft_chevronHover { position: absolute; inset: 0; margin: auto; opacity: 0; transition: opacity .1s ease; }\n.fft_row:hover .fft_iconIdle { opacity: 0; }\n.fft_row:hover .fft_chevronHover { opacity: 1; }\n.fft_headTitle {\n  flex: none; font-weight: 400;\n  font-size: var(--dsh-content-font-size-secondary, 13px);\n  line-height: calc(24px + var(--dsh-content-font-delta, 0px)); color: inherit;\n}\n.fft_sep { background: var(--dsw-alias-label-caption); border-radius: 1px; flex: none; display: block; width: 2px; height: 2px; margin: 0 8px; }\n.fft_headSummary {\n  text-overflow: ellipsis; white-space: nowrap; min-width: 0;\n  font-size: var(--dsh-content-font-size-secondary, 13px);\n  line-height: calc(24px + var(--dsh-content-font-delta, 0px)); flex: auto; overflow: hidden;\n}\n.fft_headSuffix {\n  white-space: nowrap; font-size: var(--dsh-content-font-size-secondary, 13px);\n  line-height: calc(24px + var(--dsh-content-font-delta, 0px)); flex: none; margin-left: 4px;\n}\n.fft_errorSummary { color: var(--dsw-alias-state-error-primary); }\n\n.fft_shimmer { position: relative; display: inline-grid; width: max-content; max-width: 100%; min-width: 0; vertical-align: top; color: inherit; }\n.fft_shimmerContent { display: flex; align-items: center; min-width: 0; }\n.fft_shimmerText { color: inherit; }\n.fft_shimmerText[data-shimmer-text]:after { content: attr(data-shimmer-text); }\n.fft_shimmerDecoration { position: absolute; inset: 0; overflow: clip; pointer-events: none; user-select: none; }\n.fft_shimmerSweep {\n  position: absolute; inset: 0; overflow: hidden; color: var(--dsw-alias-label-shimmer);\n  mask-image: linear-gradient(105deg, transparent 0%, black 40% 60%, transparent 100%);\n  transform: translate(-100%); animation: fft-sweep 1.5s steps(48, end) .3s infinite;\n}\n.fft_shimmerSweep * { color: inherit !important; }\n.fft_shimmerSweep [data-shimmer-decoration] { background: currentColor; }\n.fft_shimmerHighlight { width: 100%; height: 100%; transform: translate(100%); animation: fft-highlight 1.5s steps(48, end) .3s infinite; }\n@keyframes fft-sweep { 0% { transform: translate(-100%); } 66.6667%, to { transform: translate(100%); } }\n@keyframes fft-highlight { 0% { transform: translate(100%); } 66.6667%, to { transform: translate(-100%); } }\n@media (prefers-reduced-motion: reduce) {\n  .fft_row { transition: none; }\n  .fft_shimmerDecoration { display: none; }\n  .fft_shimmerSweep, .fft_shimmerHighlight { animation: none; }\n}\n\n.fft_bodyWrap { flex-direction: column; display: flex; min-width: 0; }\n.fft_inspectFallback {\n  display: inline-flex; align-self: flex-start; align-items: center; gap: 4px;\n  margin: 4px 0 2px 4px; padding: 2px 8px; border-radius: 999px; corner-shape: round;\n  border: .5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l1));\n  background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary);\n  font: inherit; font-size: 11px; line-height: 16px; cursor: pointer;\n  transition: opacity .1s ease;\n}\n@media (hover: hover) {\n  .fft_root[data-inspect-scope]:not(:hover) .fft_inspectFallback:not(:focus-visible) { opacity: 0; }\n  .fft_inspectFallback:hover {\n    background: var(--dsw-alias-interactive-bg-hover-solid, var(--dsw-alias-bg-layer-2));\n    color: var(--dsw-alias-label-primary);\n  }\n}\n.fft_inspectFallback:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }\n@media (prefers-reduced-motion: reduce) {\n  .fft_inspectFallback { transition: none; }\n}\n\n.fft_detailsCard {\n  border: .5px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg);\n  background: var(--dsw-alias-markdown-code-block); color: var(--dsw-alias-label-secondary);\n  font: var(--dsw-font-xs-13); margin: 4px 0 4px 4px; overflow: hidden;\n}\n.fft_detailsList { max-height: none; margin: 0; padding: 0; list-style: none; overflow: visible; }\n.fft_detailsItem { margin: 0; padding: 10px 14px; display: grid; gap: 6px; }\n.fft_detailsItem + .fft_detailsItem { border-top: .5px solid var(--dsw-alias-border-l2); }\n.fft_detailsHeading { flex-wrap: wrap; align-items: center; gap: 8px; display: flex; }\n.fft_detailsText { white-space: pre-wrap; overflow-wrap: anywhere; flex: 1; min-width: 0; }\n.fft_detailsSubtitle { color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; font-size: 12px; }\n.fft_detailsDescription { color: var(--dsw-alias-label-caption); white-space: pre-wrap; overflow-wrap: anywhere; }\n.fft_detailsFields { margin: 0; }\n.fft_detailsField { grid-template-columns: 6em minmax(0, 1fr); gap: 12px; display: grid; }\n.fft_detailsField + .fft_detailsField { margin-top: 4px; }\n.fft_detailsField dt { color: var(--dsw-alias-label-caption); }\n.fft_detailsField dd { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }\n.fft_detailsBadge { color: var(--dsw-alias-label-caption); flex: none; align-items: center; gap: 5px; font-size: 12px; display: inline-flex; }\n.fft_detailsBadge:before { content: \"\"; background: currentColor; border-radius: 50%; width: 5px; height: 5px; }\n.fft_detailsBadge[data-tone=info] { color: var(--dsw-alias-state-business-primary); }\n.fft_detailsBadge[data-tone=success] { color: var(--dsw-alias-state-success-primary); }\n.fft_detailsBadge[data-tone=warning] { color: var(--dsw-alias-state-warn-primary); }\n.fft_detailsBadge[data-tone=error] { color: var(--dsw-alias-state-error-primary); }\n.fft_detailsPath { min-width: 0; color: inherit; font: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer; background: 0 0; border: none; flex: 1; padding: 0; }\n.fft_detailsPath:hover { text-decoration: underline; }\n.fft_detailsPath:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 3px; }\n\n.fft_badgePill {\n  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px;\n  font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary);\n  background: var(--dsw-alias-interactive-bg-hover); border: .5px solid var(--dsw-alias-border-l2);\n}\n.fft_badgePill[data-tone=accent] { color: var(--dsw-alias-brand-primary); }\n\n.fft_metricStrip { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 6px; }\n.fft_metricCell {\n  padding: 6px 8px; border-radius: var(--dsw-radius-sm);\n  border: .5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base);\n  display: grid; gap: 2px;\n}\n.fft_metricLabel { font-size: 11px; color: var(--dsw-alias-label-caption); }\n.fft_metricValue { font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }\n\n.fft_toolbarRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }\n.fft_toolbarActions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }\n.fft_queryBadge { color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; font-size: 12px; }\n.fft_copyBtn {\n  display: inline-flex; align-items: center; gap: 4px;\n  padding: 2px 8px; border-radius: var(--dsw-radius-sm);\n  border: .5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base);\n  color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; cursor: pointer;\n}\n.fft_copyBtn:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-brand-primary); }\n.fft_statsInline { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; color: var(--dsw-alias-label-tertiary); }\n.fft_fptWarn { color: var(--dsw-alias-state-error-primary); font-weight: 500; }\n\n.fft_chartsGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }\n.fft_barGroup { display: grid; gap: 4px; }\n.fft_barGroupTitle { font-size: 11px; color: var(--dsw-alias-label-caption); text-transform: uppercase; }\n.fft_barList { display: grid; gap: 4px; }\n.fft_barRow { display: grid; grid-template-columns: minmax(48px, 88px) 1fr auto; align-items: center; gap: 6px; font-size: 11px; }\n.fft_barLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); }\n.fft_barTrack { height: 6px; border-radius: 999px; background: var(--dsw-alias-interactive-bg-hover); overflow: hidden; }\n.fft_barFill { height: 100%; border-radius: 999px; background: var(--dsw-alias-brand-primary); }\n.fft_barCount { color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }\n\n.fft_filterInput {\n  box-sizing: border-box; width: 100%; border-radius: var(--dsw-radius-sm);\n  border: .5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base);\n  color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; padding: 4px 8px;\n}\n.fft_filterInput:focus { outline: none; border-color: var(--dsw-alias-brand-primary); }\n.fft_tableWrap { overflow-x: auto; max-width: 100%; border: .5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-sm); }\n.fft_table { width: 100%; border-collapse: collapse; font-size: 12px; }\n.fft_table th, .fft_table td { text-align: left; padding: 5px 8px; border-bottom: .5px solid var(--dsw-alias-border-l2); white-space: nowrap; }\n.fft_table th { color: var(--dsw-alias-label-caption); font-weight: 500; background: var(--dsw-alias-bg-base); }\n.fft_table tr:last-child td { border-bottom: none; }\n\n.fft_chipsRow { display: flex; flex-wrap: wrap; gap: 5px; }\n.fft_portChip {\n  padding: 1px 7px; border-radius: var(--dsw-radius-sm); font-size: 11px;\n  background: var(--dsw-alias-bg-base); border: .5px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-primary);\n}\n.fft_datasetMini { display: flex; gap: 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); flex-wrap: wrap; }\n\n.fft_progressWrap { display: flex; align-items: center; gap: 8px; }\n.fft_progressBar { flex: 1; height: 6px; border-radius: 999px; background: var(--dsw-alias-interactive-bg-hover); overflow: hidden; }\n.fft_progressFill { height: 100%; border-radius: 999px; background: var(--dsw-alias-state-success-primary); }\n.fft_progressText { font-size: 11px; color: var(--dsw-alias-label-tertiary); }\n\n.fft_ioCard {\n  border: .5px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg);\n  background: var(--dsw-alias-markdown-code-block); font: var(--dsw-font-markdown-code-block-small);\n  flex-direction: column; margin: 4px 0 4px 4px; display: flex;\n}\n.fft_ioSection { grid-template-columns: max-content 1fr; align-items: baseline; column-gap: 14px; max-height: 150px; padding: 12px 16px; display: grid; overflow-y: auto; }\n.fft_ioLabel { color: var(--dsw-alias-label-caption); align-self: start; position: sticky; top: 0; }\n.fft_ioText { white-space: pre-wrap; word-break: break-word; min-width: 0; color: var(--dsw-alias-label-secondary); }\n.fft_ioText[data-error] { color: var(--dsw-alias-state-error-primary); }\n.fft_mono { font-family: var(--ds-font-family-code); }\n.fft_note { white-space: pre-wrap; overflow-wrap: anywhere; font: var(--dsw-font-xs-13); color: var(--dsw-alias-label-tertiary); margin: 4px 0 4px 4px; }\n.fft_note[data-tone=warn] { color: var(--dsw-alias-state-warn-primary); }");
+}))("/* dsh-fofatoto v1.0 stylesheet — strictly uses DSH host theme tokens (--dsw-*, --dsh-*, --ds-*) */\n\n.fft_summary { color: var(--dsw-alias-label-secondary); font-size: inherit; }\n.fft_card { display: grid; gap: 10px; max-width: 100%; }\n.fft_cardHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }\n.fft_cardTitle { font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary); }\n\n.fft_profileBar { display: flex; flex-wrap: wrap; gap: 6px; }\n.fft_profileTab {\n  display: inline-flex; align-items: center; gap: 6px;\n  padding: 4px 10px; border-radius: var(--dsw-radius-sm);\n  border: 1px solid var(--dsw-alias-border-l2);\n  background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary);\n  font: inherit; font-size: 12px; cursor: pointer;\n}\n.fft_profileTab[data-selected=true] {\n  border-color: var(--dsw-alias-brand-primary);\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-interactive-bg-hover);\n}\n.fft_addProfileTab { border-style: dashed; }\n.fft_activeDot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-success-primary); }\n\n.fft_statusRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }\n.fft_activeLabel { font-size: 11px; color: var(--dsw-alias-state-success-primary); }\n.fft_linkBtn { background: none; border: none; padding: 0; color: var(--dsw-alias-brand-primary); font: inherit; font-size: 12px; cursor: pointer; }\n.fft_linkBtn:hover { text-decoration: underline; }\n\n.fft_chip {\n  box-sizing: border-box; border-radius: 999px;\n  color: var(--dsw-alias-label-tertiary); background: var(--dsw-alias-interactive-bg-hover);\n  white-space: nowrap; font-size: 11px; line-height: 18px; padding: 1px 8px; border: none; justify-self: start;\n}\n.fft_chip[data-tone=ok] { color: var(--dsw-alias-state-success-primary); }\n.fft_chip[data-tone=error] { color: var(--dsw-alias-state-error-primary); }\n\n.fft_formGrid { display: grid; gap: 8px; }\n.fft_field { display: grid; gap: 5px; }\n.fft_fieldLabelRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }\n.fft_fieldLabel { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }\n.fft_subLabel { color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; }\n.fft_presetChip {\n  border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px;\n  background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary);\n  font: inherit; font-size: 11px; padding: 1px 8px; cursor: pointer;\n}\n.fft_presetChip:hover:enabled { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-brand-primary); }\n\n.fft_inputWrap { position: relative; display: flex; align-items: center; }\n.fft_input, .fft_select {\n  box-sizing: border-box; width: 100%; border-radius: var(--dsw-radius-sm);\n  border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base);\n  color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 20px; padding: 6px 10px;\n}\n.fft_inputWithBtn { padding-right: 52px; }\n.fft_inlineToggle {\n  position: absolute; right: 6px; border: none; background: transparent;\n  color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 11px; cursor: pointer; padding: 2px 6px;\n}\n.fft_inlineToggle:hover { color: var(--dsw-alias-label-primary); }\n.fft_input:focus, .fft_select:focus { outline: none; border-color: var(--dsw-alias-brand-primary); }\n.fft_input::placeholder { color: var(--dsw-alias-label-tertiary); }\n.fft_input:disabled, .fft_select:disabled { opacity: .6; }\n\n.fft_relayBox {\n  display: grid; gap: 8px; padding: 8px 10px;\n  border-radius: var(--dsw-radius-sm); border: 1px solid var(--dsw-alias-border-l2);\n  background: var(--dsw-alias-markdown-code-block);\n}\n.fft_twoCol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }\n\n.fft_actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 2px; }\n.fft_confirmGroup { display: inline-flex; align-items: center; gap: 6px; }\n.fft_button {\n  box-sizing: border-box; border-radius: var(--dsw-radius-sm);\n  color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-interactive-bg-hover);\n  border: none; cursor: pointer; font: inherit; font-size: 12px; line-height: 18px; padding: 5px 12px;\n}\n.fft_button:hover:enabled { color: var(--dsw-alias-label-primary); }\n.fft_button:disabled { cursor: default; opacity: .5; }\n.fft_primary { color: var(--dsw-alias-label-primary); font-weight: 500; }\n.fft_danger { color: var(--dsw-alias-state-error-primary); }\n\n.fft_notice { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); word-break: break-word; }\n.fft_notice[data-tone=ok] { color: var(--dsw-alias-state-success-primary); }\n.fft_notice[data-tone=warn] { color: var(--dsw-alias-state-warn-primary); }\n.fft_notice[data-tone=error] { color: var(--dsw-alias-state-error-primary); }\n.fft_warnText { margin: 0; font-size: 11px; color: var(--dsw-alias-state-warn-primary); }\n\n.fft_receiptCard {\n  display: grid; gap: 8px; padding: 10px 12px;\n  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-sm);\n  background: var(--dsw-alias-markdown-code-block);\n}\n.fft_receiptHead { display: flex; align-items: center; justify-content: space-between; }\n.fft_receiptLatency { font-size: 11px; color: var(--dsw-alias-label-tertiary); }\n\n.fft_advancedWrap { border-top: 1px solid var(--dsw-alias-border-l2); padding-top: 8px; display: grid; gap: 8px; }\n.fft_advancedToggle {\n  justify-self: start; border: none; background: transparent; padding: 0;\n  color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; cursor: pointer;\n}\n.fft_advancedToggle:hover { color: var(--dsw-alias-label-primary); }\n.fft_advancedBody { display: grid; gap: 8px; }\n.fft_checkRow { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); cursor: pointer; }\n\n.fft_hint { color: var(--dsw-alias-label-tertiary); margin: 0; font-size: 11px; line-height: 1.6; }\n.fft_link { color: var(--dsw-alias-brand-primary); text-decoration: none; justify-self: start; }\n.fft_link:hover { text-decoration: underline; }\n\n/* Conversation tool cards (DSH ToolRow / DisclosureRow contract) */\n.fft_root { display: flex; flex-direction: column; }\n.fft_visuallyHidden { clip: rect(0 0 0 0); white-space: nowrap; width: 1px; height: 1px; position: absolute; overflow: hidden; }\n.fft_disclosure { display: flex; flex-direction: column; width: 100%; min-width: 0; }\n.fft_headRow { display: flex; align-items: center; min-width: 0; }\n.fft_row {\n  flex: 1 1 auto; position: relative; overflow: hidden; display: flex; align-items: center;\n  height: calc(24px + var(--dsh-content-font-delta, 0px)); min-width: 0;\n  color: var(--dsw-alias-label-tertiary); transition: color .1s ease;\n}\n.fft_row[data-expandable] { cursor: pointer; }\n.fft_row:hover { color: var(--dsw-alias-label-secondary); }\n.fft_leading {\n  position: relative; flex: none;\n  width: calc(16px + var(--dsh-content-font-delta, 0px));\n  height: calc(16px + var(--dsh-content-font-delta, 0px));\n  display: inline-flex; align-items: center; justify-content: center;\n  margin-right: 6px; padding: 0; border: none; background: none; color: inherit;\n}\n.fft_leading svg:not([data-state]) {\n  width: calc(14px + var(--dsh-content-font-delta, 0px));\n  height: calc(14px + var(--dsh-content-font-delta, 0px));\n}\n.fft_iconIdle { display: inline-flex; opacity: 1; transition: opacity .1s ease; }\n.fft_chevronHover { position: absolute; inset: 0; margin: auto; opacity: 0; transition: opacity .1s ease; }\n.fft_row:hover .fft_iconIdle { opacity: 0; }\n.fft_row:hover .fft_chevronHover { opacity: 1; }\n.fft_headTitle {\n  flex: none; font-weight: 400;\n  font-size: var(--dsh-content-font-size-secondary, 13px);\n  line-height: calc(24px + var(--dsh-content-font-delta, 0px)); color: inherit;\n}\n.fft_sep { background: var(--dsw-alias-label-caption); border-radius: 1px; flex: none; display: block; width: 2px; height: 2px; margin: 0 8px; }\n.fft_headSummary {\n  text-overflow: ellipsis; white-space: nowrap; min-width: 0;\n  font-size: var(--dsh-content-font-size-secondary, 13px);\n  line-height: calc(24px + var(--dsh-content-font-delta, 0px)); flex: auto; overflow: hidden;\n}\n.fft_headSuffix {\n  white-space: nowrap; font-size: var(--dsh-content-font-size-secondary, 13px);\n  line-height: calc(24px + var(--dsh-content-font-delta, 0px)); flex: none; margin-left: 4px;\n}\n.fft_errorSummary { color: var(--dsw-alias-state-error-primary); }\n\n.fft_shimmer { position: relative; display: inline-grid; width: max-content; max-width: 100%; min-width: 0; vertical-align: top; color: inherit; }\n.fft_shimmerContent { display: flex; align-items: center; min-width: 0; }\n.fft_shimmerText { color: inherit; }\n.fft_shimmerText[data-shimmer-text]:after { content: attr(data-shimmer-text); }\n.fft_shimmerDecoration { position: absolute; inset: 0; overflow: clip; pointer-events: none; user-select: none; }\n.fft_shimmerSweep {\n  position: absolute; inset: 0; overflow: hidden; color: var(--dsw-alias-label-shimmer);\n  mask-image: linear-gradient(105deg, transparent 0%, black 40% 60%, transparent 100%);\n  transform: translate(-100%); animation: fft-sweep 1.5s steps(48, end) .3s infinite;\n}\n.fft_shimmerSweep * { color: inherit !important; }\n.fft_shimmerSweep [data-shimmer-decoration] { background: currentColor; }\n.fft_shimmerHighlight { width: 100%; height: 100%; transform: translate(100%); animation: fft-highlight 1.5s steps(48, end) .3s infinite; }\n@keyframes fft-sweep { 0% { transform: translate(-100%); } 66.6667%, to { transform: translate(100%); } }\n@keyframes fft-highlight { 0% { transform: translate(100%); } 66.6667%, to { transform: translate(-100%); } }\n@media (prefers-reduced-motion: reduce) {\n  .fft_row { transition: none; }\n  .fft_shimmerDecoration { display: none; }\n  .fft_shimmerSweep, .fft_shimmerHighlight { animation: none; }\n}\n\n.fft_bodyWrap { flex-direction: column; display: flex; min-width: 0; }\n.fft_inspectFallback {\n  display: inline-flex; align-self: flex-start; align-items: center; gap: 4px;\n  margin: 4px 0 2px 4px; padding: 2px 8px; border-radius: 999px; corner-shape: round;\n  border: .5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l1));\n  background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary);\n  font: inherit; font-size: 11px; line-height: 16px; cursor: pointer;\n  transition: opacity .1s ease;\n}\n@media (hover: hover) {\n  .fft_root[data-inspect-scope]:not(:hover) .fft_inspectFallback:not(:focus-visible) { opacity: 0; }\n  .fft_inspectFallback:hover {\n    background: var(--dsw-alias-interactive-bg-hover-solid, var(--dsw-alias-bg-layer-2));\n    color: var(--dsw-alias-label-primary);\n  }\n}\n.fft_inspectFallback:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }\n@media (prefers-reduced-motion: reduce) {\n  .fft_inspectFallback { transition: none; }\n}\n\n.fft_detailsCard {\n  border: .5px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg);\n  background: var(--dsw-alias-markdown-code-block); color: var(--dsw-alias-label-secondary);\n  font: var(--dsw-font-xs-13); margin: 4px 0 4px 4px; overflow: hidden;\n}\n.fft_detailsList { max-height: none; margin: 0; padding: 0; list-style: none; overflow: visible; }\n.fft_detailsItem { margin: 0; padding: 10px 14px; display: grid; gap: 6px; }\n.fft_detailsItem + .fft_detailsItem { border-top: .5px solid var(--dsw-alias-border-l2); }\n.fft_detailsHeading { flex-wrap: wrap; align-items: center; gap: 8px; display: flex; }\n.fft_detailsText { white-space: pre-wrap; overflow-wrap: anywhere; flex: 1; min-width: 0; }\n.fft_detailsSubtitle { color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; font-size: 12px; }\n.fft_detailsDescription { color: var(--dsw-alias-label-caption); white-space: pre-wrap; overflow-wrap: anywhere; }\n.fft_detailsFields { margin: 0; }\n.fft_detailsField { grid-template-columns: 6em minmax(0, 1fr); gap: 12px; display: grid; }\n.fft_detailsField + .fft_detailsField { margin-top: 4px; }\n.fft_detailsField dt { color: var(--dsw-alias-label-caption); }\n.fft_detailsField dd { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }\n.fft_detailsBadge { color: var(--dsw-alias-label-caption); flex: none; align-items: center; gap: 5px; font-size: 12px; display: inline-flex; }\n.fft_detailsBadge:before { content: \"\"; background: currentColor; border-radius: 50%; width: 5px; height: 5px; }\n.fft_detailsBadge[data-tone=info] { color: var(--dsw-alias-state-business-primary); }\n.fft_detailsBadge[data-tone=success] { color: var(--dsw-alias-state-success-primary); }\n.fft_detailsBadge[data-tone=warning] { color: var(--dsw-alias-state-warn-primary); }\n.fft_detailsBadge[data-tone=error] { color: var(--dsw-alias-state-error-primary); }\n.fft_detailsPath { min-width: 0; color: inherit; font: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer; background: 0 0; border: none; flex: 1; padding: 0; }\n.fft_detailsPath:hover { text-decoration: underline; }\n.fft_detailsPath:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 3px; }\n\n.fft_badgePill {\n  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px;\n  font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary);\n  background: var(--dsw-alias-interactive-bg-hover); border: .5px solid var(--dsw-alias-border-l2);\n}\n.fft_badgePill[data-tone=accent] { color: var(--dsw-alias-brand-primary); }\n\n.fft_metricStrip { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 6px; }\n.fft_metricCell {\n  padding: 6px 8px; border-radius: var(--dsw-radius-sm);\n  border: .5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base);\n  display: grid; gap: 2px;\n}\n.fft_metricLabel { font-size: 11px; color: var(--dsw-alias-label-caption); }\n.fft_metricValue { font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }\n\n.fft_toolbarRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }\n.fft_toolbarActions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }\n.fft_queryBadge { color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; font-size: 12px; }\n.fft_copyBtn {\n  display: inline-flex; align-items: center; gap: 4px;\n  padding: 2px 8px; border-radius: var(--dsw-radius-sm);\n  border: .5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base);\n  color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; cursor: pointer;\n}\n.fft_copyBtn:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-brand-primary); }\n.fft_statsInline { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; color: var(--dsw-alias-label-tertiary); }\n.fft_fptWarn { color: var(--dsw-alias-state-error-primary); font-weight: 500; }\n\n.fft_chartsGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }\n.fft_barGroup { display: grid; gap: 4px; }\n.fft_barGroupTitle { font-size: 11px; color: var(--dsw-alias-label-caption); text-transform: uppercase; }\n.fft_barList { display: grid; gap: 4px; }\n.fft_barRow { display: grid; grid-template-columns: minmax(48px, 88px) 1fr auto; align-items: center; gap: 6px; font-size: 11px; }\n.fft_barLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary); }\n.fft_barTrack { height: 6px; border-radius: 999px; background: var(--dsw-alias-interactive-bg-hover); overflow: hidden; }\n.fft_barFill { height: 100%; border-radius: 999px; background: var(--dsw-alias-brand-primary); }\n.fft_barCount { color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }\n\n.fft_filterInput {\n  box-sizing: border-box; width: 100%; border-radius: var(--dsw-radius-sm);\n  border: .5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base);\n  color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; padding: 4px 8px;\n}\n.fft_filterInput:focus { outline: none; border-color: var(--dsw-alias-brand-primary); }\n.fft_tableWrap { overflow-x: auto; max-width: 100%; border: .5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-sm); }\n.fft_table { width: 100%; border-collapse: collapse; font-size: 12px; }\n.fft_table th, .fft_table td { text-align: left; padding: 5px 8px; border-bottom: .5px solid var(--dsw-alias-border-l2); white-space: nowrap; }\n.fft_table th { color: var(--dsw-alias-label-caption); font-weight: 500; background: var(--dsw-alias-bg-base); }\n.fft_table tr:last-child td { border-bottom: none; }\n\n.fft_chipsRow { display: flex; flex-wrap: wrap; gap: 5px; }\n.fft_portChip {\n  padding: 1px 7px; border-radius: var(--dsw-radius-sm); font-size: 11px;\n  background: var(--dsw-alias-bg-base); border: .5px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-primary);\n}\n.fft_datasetMini { display: flex; gap: 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); flex-wrap: wrap; }\n\n.fft_progressWrap { display: flex; align-items: center; gap: 8px; }\n.fft_progressBar { flex: 1; height: 6px; border-radius: 999px; background: var(--dsw-alias-interactive-bg-hover); overflow: hidden; }\n.fft_progressFill { height: 100%; border-radius: 999px; background: var(--dsw-alias-state-success-primary); }\n.fft_progressText { font-size: 11px; color: var(--dsw-alias-label-tertiary); }\n\n.fft_ioCard {\n  border: .5px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg);\n  background: var(--dsw-alias-markdown-code-block); font: var(--dsw-font-markdown-code-block-small);\n  flex-direction: column; margin: 4px 0 4px 4px; display: flex;\n}\n.fft_ioSection { grid-template-columns: max-content 1fr; align-items: baseline; column-gap: 14px; max-height: 150px; padding: 12px 16px; display: grid; overflow-y: auto; }\n.fft_ioLabel { color: var(--dsw-alias-label-caption); align-self: start; position: sticky; top: 0; }\n.fft_ioText { white-space: pre-wrap; word-break: break-word; min-width: 0; color: var(--dsw-alias-label-secondary); }\n.fft_ioText[data-error] { color: var(--dsw-alias-state-error-primary); }\n.fft_mono { font-family: var(--ds-font-family-code); }\n.fft_note { white-space: pre-wrap; overflow-wrap: anywhere; font: var(--dsw-font-xs-13); color: var(--dsw-alias-label-tertiary); margin: 4px 0 4px 4px; }\n.fft_note[data-tone=warn] { color: var(--dsw-alias-state-warn-primary); }");

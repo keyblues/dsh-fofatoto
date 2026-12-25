@@ -420,7 +420,7 @@ export function createFofaClient({ fetchImpl = globalThis.fetch } = {}) {
     throw lastError ?? new FofaApiError('FOFA 请求失败');
   }
 
-  async function getAccount({ profile, key, policy, signal, skipCache = false }) {
+  async function getAccount({ profile, key, policy, signal, skipCache = false, cacheResult = true }) {
     const scope = scopeKey(profile, key);
     if (!skipCache) {
       const cached = readCache(accountCache, scope, ACCOUNT_CACHE_TTL_MS);
@@ -453,7 +453,7 @@ export function createFofaClient({ fetchImpl = globalThis.fetch } = {}) {
         });
       }
     });
-    writeCache(accountCache, scope, result, ACCOUNT_CACHE_TTL_MS);
+    if (cacheResult) writeCache(accountCache, scope, result, ACCOUNT_CACHE_TTL_MS);
     return { ...result, cached: false };
   }
 

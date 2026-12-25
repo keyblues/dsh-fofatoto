@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { TOOL_NAMES } from '../../src/shared/constants.js';
+import { extractCostReceipt } from '../../src/host/fofa-client.js';
+import { renderCollect, renderQuery, renderScout } from '../../src/host/formatters.js';
 
 function makeReact() {
   let cells = [];
@@ -280,6 +282,57 @@ test('client: saving policy never moves a draft key to a different profile', asy
   }
 });
 
+test('client: connection edits invalidate receipts, official settings clear relay overrides and policy drafts survive', async (t) => {
+  const { registrations, react } = await loadClient();
+  const card = registrations.find((r) => r.options.name === 'plugins.bundle.config').component;
+  const effects = [];
+  react.useEffect = (fn) => effects.push(fn);
+  const render = () => { react.begin(); return card({ view: 'page' }); };
+  const state = {
+    ok: true, activeProfile: 'one', policy: { maxCollectSeconds: 240 },
+    profiles: [{
+      id: 'one', active: true, configured: true, baseUrl: 'https://relay.example.test',
+      accountEndpoint: 'https://account.example.test/check', capabilities: { host: 'disabled', stats: 'enabled' },
+    }],
+  };
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (!init.body) return Response.json(state);
+    const body = JSON.parse(init.body);
+    requests.push(body);
+    if (url.endsWith('/test')) return Response.json({ ok: true, accountHost: 'account.example.test' });
+    return Response.json({ ...state, reconfigApplied: false, profiles: [{ ...state.profiles[0], ...body }] });
+  });
+  const click = async (text) => {
+    find(render(), (n) => n.type === 'button' && textsOf(n).includes(text)).props.onClick();
+    await new Promise(setImmediate);
+  };
+  render();
+  effects[0]();
+  await new Promise(setImmediate);
+  await click('测试连接');
+  assert.ok(textsOf(render()).includes('account.example.test'));
+  byClass(render(), 'fft_select')[0].props.onChange({ target: { value: 'auto' } });
+  assert.equal(byClass(render(), 'fft_receiptCard').length, 0);
+  await click('测试连接');
+  await click('官方 (fofa.info)');
+  assert.equal(byClass(render(), 'fft_receiptCard').length, 0);
+  assert.equal(byClass(render(), 'fft_relayBox').length, 0);
+  assert.ok(!textsOf(render()).includes('连接正常'));
+  await click('测试连接');
+  byClass(render(), 'fft_advancedToggle')[0].props.onClick();
+  const budget = () => find(render(), (n) => n.props?.max === 540);
+  budget().props.onChange({ target: { value: '35' } });
+  await click('保存配置');
+  for (const request of requests.slice(-2)) {
+    assert.equal(request.baseUrl, 'https://fofa.info');
+    assert.equal(request.accountEndpoint, '');
+    assert.deepEqual(request.capabilities, { host: 'auto', stats: 'auto' });
+  }
+  assert.equal(budget().props.value, 35);
+  assert.match(textsOf(render()).join(' '), /仅本次运行生效/u);
+});
+
 test('client: closing the DSH settings page aborts the pending state read', async (t) => {
   const { registrations, react } = await loadClient();
   const card = registrations.find((r) => r.options.name === 'plugins.bundle.config').component;
@@ -476,7 +529,7 @@ test('client: all 5 tool cards render collapsed/expanded states, shimmer, F-poin
   }).expanded();
   assert.ok(byClass(stTree, 'fft_metricStrip').length === 1);
   assert.match(textsOf(stTree).join(' '), /工作区数据集 \(7\)/);
-  assert.match(textsOf(stTree).join(' '), /\+2 more/);
+  assert.match(textsOf(stTree).join(' '), /\+2 个未展示/);
 
   const iconTree = mount(react, card, {
     toolName: 'fofa_icon',
@@ -497,6 +550,60 @@ test('client: all 5 tool cards render collapsed/expanded states, shimmer, F-poin
   });
   assert.equal(shimmerTexts[0], 'FOFA 检索');
   assert.equal(shimmerTexts[1], '[mingxing] port=443');
+});
+
+test('client: report zero for omitted charges, show every scout tripwire and avoid false spill notices', async () => {
+  const { registrations, react } = await loadClient();
+  const expand = (toolName, meta, text = '') => {
+    const card = registrations.find((r) => r.options.key === toolName).component;
+    return mount(react, card, { toolName, phase: 'result', block: { meta, content: [{ type: 'text', text }] } }).expanded();
+  };
+  const query = {
+    kind: 'query', total: 100, rowCount: 100, fields: 'host', query: 'fixture',
+    rows: Array.from({ length: 20 }, (_, i) => ({ host: 'row-' + i })),
+    costReceipt: extractCostReceipt({}), fpointTripped: false,
+  };
+  const tree = expand('fofa_query', query, 'Spill prevention');
+  assert.equal(byClass(tree, 'fft_note').length, 0);
+  assert.ok(textsOf(tree).includes('0 F-pt'));
+  assert.ok(textsOf(tree).includes('复制预览目标'));
+  const text = renderQuery({ ...query, rows: Array(100).fill(query.rows[0]) });
+  assert.match(text, /0 F 点/u);
+  assert.match(text, /75 条未展示/u);
+  const charged = { fpointTripped: true, costReceipt: extractCostReceipt({ consumed_fpoint: 2 }) };
+  assert.doesNotMatch(renderQuery({ ...query, ...charged }), /fofa_collect/u);
+  const job = { action: 'start', jobId: 'sample', format: 'txt', written: 5, partial: true, resumable: true };
+  assert.match(renderCollect({ ...job, reportedConsumedFpoint: null }), /0 F 点/u);
+  const stopped = renderCollect({ ...job, fpointTripped: true, reportedConsumedFpoint: 2 });
+  assert.match(stopped, /已消耗 2 F 点/u);
+  assert.doesNotMatch(stopped, /resume/u);
+  for (const mode of ['count', 'stats', 'host']) {
+    const data = { kind: 'scout', mode, items: [{ ok: true, total: 1, query: 'fixture' }], total: 1, host: 'fixture' };
+    assert.match(renderScout({ ...data, costReceipt: extractCostReceipt({}) }), /0 F 点/u);
+    const model = { ...data, ...charged };
+    assert.match(renderScout(model), /已消耗 2 F 点/u);
+    assert.match(textsOf(expand('fofa_scout', model)).join(' '), /消耗了 F 点/u);
+  }
+});
+
+test('client: local exports distinguish source completeness, skipped rows and list preview counts', async () => {
+  const { registrations, react } = await loadClient();
+  const card = registrations.find((r) => r.options.key === 'fofa_collect').component;
+  const show = (data) => mount(react, card, {
+    toolName: 'fofa_collect', phase: 'result', block: { meta: { kind: 'collect', ...data } },
+  });
+  const list = show({ action: 'list', totalJobs: 31, jobs: Array(15).fill({}) });
+  assert.ok(textsOf(list.collapsed).includes('31 (预览 15)'));
+  const view = show({
+    action: 'transform', total: 20, written: 8, stoppedReason: 'complete', partial: false,
+    sourcePartial: true, sourceStoppedReason: 'time-budget', missingKeyRows: 3, skippedEmptyRows: 2,
+  });
+  const expanded = view.expanded();
+  const notes = textsOf(byClass(expanded, 'fft_note'));
+  assert.ok(notes.some((s) => s.includes('源数据集未完成') && s.includes('时间预算')));
+  assert.ok(notes.some((s) => s.includes('未参与去重') && s.endsWith('3')));
+  assert.ok(notes.some((s) => s.includes('TXT') && s.endsWith('2')));
+  assert.equal(byClass(expanded, 'fft_progressBar').length, 0);
 });
 
 test('client: all tool cards place one host InspectButton after the expanded output', async () => {

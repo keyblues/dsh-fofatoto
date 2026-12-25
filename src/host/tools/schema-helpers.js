@@ -14,7 +14,7 @@ export const COST_RECEIPT_SCHEMA = {
     requests: { type: 'integer' },
     recordsFetched: { type: 'integer' },
     recordsReturned: { type: 'integer' },
-    reportedConsumedFpoint: scalarOrNullSchema('服务端回报的消耗 F 点（未报告时为 null）'),
+    reportedConsumedFpoint: scalarOrNullSchema('服务端回报的消耗 F 点（未报告时为 null，按 0 F 点计）'),
     reportedRequiredFpoints: scalarOrNullSchema('服务端回报的应付 F 点（未报告时为 null）'),
     chargeSource: { type: 'string', enum: ['api_response', 'not_reported'] },
     fpointTripped: { type: 'boolean' },

@@ -32,13 +32,14 @@ export function renderQueryBody({ t, model, filterText, setFilterText, copiedKey
     ? rows
     : rows.filter((r) => cols.some((c) => String(r?.[c] ?? '').toLowerCase().includes(needle)));
 
-  const targetText = visible
+  const preview = visible.slice(0, 20);
+  const targetText = preview
     .map((r) => r?.url || r?.host || r?.ip || '')
     .filter(Boolean)
     .join('\n');
   const totalRows = hasValue(model.rowCount) ? Number(model.rowCount) : rows.length;
-  const rowSummary = totalRows > rows.length
-    ? `${t('tool.rows')} ${totalRows} (${t('tool.preview')} ${rows.length})`
+  const rowSummary = totalRows > preview.length
+    ? `${t('tool.rows')} ${totalRows} (${t('tool.preview')} ${preview.length})`
     : `${t('tool.rows')} ${totalRows}`;
   const reportedFpt = model.costReceipt?.reportedConsumedFpoint;
   const fptText = model.fpointTripped ? `⚠ ${reportedFpt ?? '>0'} F-pt` : '0 F-pt';
@@ -97,11 +98,12 @@ export function renderQueryBody({ t, model, filterText, setFilterText, copiedKey
       h('input', {
         className: 'fft_filterInput',
         type: 'text',
+        'aria-label': t('tool.filterPlaceholder'),
         value: filterText,
         placeholder: t('tool.filterPlaceholder'),
         onChange: (e) => setFilterText(e.target.value),
       }),
-      visible.length === 0
+      preview.length === 0
         ? h('div', { className: 'fft_detailsDescription' }, t('tool.noRows'))
         : h(
             'div',
@@ -117,7 +119,7 @@ export function renderQueryBody({ t, model, filterText, setFilterText, copiedKey
               h(
                 'tbody',
                 null,
-                ...visible.slice(0, 20).map((row, idx) =>
+                ...preview.map((row, idx) =>
                   h(
                     'tr',
                     { key: idx },

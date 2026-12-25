@@ -83,6 +83,7 @@
 
 .fft_notice { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); word-break: break-word; }
 .fft_notice[data-tone=ok] { color: var(--dsw-alias-state-success-primary); }
+.fft_notice[data-tone=warn] { color: var(--dsw-alias-state-warn-primary); }
 .fft_notice[data-tone=error] { color: var(--dsw-alias-state-error-primary); }
 .fft_warnText { margin: 0; font-size: 11px; color: var(--dsw-alias-state-warn-primary); }
 

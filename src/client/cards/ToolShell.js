@@ -83,7 +83,7 @@ export function blockError(block) {
 }
 
 export function contentSpilled(block) {
-  return /Full formatted result stored at|结果已落盘|spill/iu.test(blockText(block));
+  return /^\s*(?:Full formatted result stored at\s+\S|(?:完整)?结果已落盘(?:[：:。\s]|$))/imu.test(blockText(block));
 }
 
 export function blockValue(block) {

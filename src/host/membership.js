@@ -3,6 +3,10 @@
  * and account payload normalization.
  */
 
+import { isOfficialBaseUrl } from '../shared/endpoints.js';
+
+export { isOfficialBaseUrl };
+
 export const RELAY_INFO_APIS = Object.freeze({
   'fafaapi.info': '{base_url}/fofaapi/v1/validate-key?key={key}',
 });
@@ -103,16 +107,6 @@ export function membershipFor(vipLevel) {
   return Object.hasOwn(MEMBERSHIPS, level) ? MEMBERSHIPS[level] : null;
 }
 
-/** Whether a base URL points to official FOFA (`fofa.info` or `*.fofa.info`). */
-export function isOfficialBaseUrl(baseUrl) {
-  try {
-    const host = new URL(String(baseUrl || '')).hostname.toLowerCase();
-    return host === 'fofa.info' || host.endsWith('.fofa.info');
-  } catch {
-    return false;
-  }
-}
-
 export async function resolveOfficialFieldTier({ client, profile, key, policy, signal }) {
   if (!isOfficialBaseUrl(profile.baseUrl)) return { tier: undefined, warning: '' };
   try {
@@ -127,7 +121,7 @@ export async function resolveOfficialFieldTier({ client, profile, key, policy, s
 
 /**
  * Detect the account-info endpoint for a profile.
- * Precedence: custom `accountEndpoint` -> `RELAY_INFO_APIS` suffix match -> `/api/v1/info/my`.
+ * Relays may use a custom account template. Official profiles always use the default.
  * @returns {{ kind: 'official' | 'relay', template: string, relayDomain?: string }}
  */
 export function detectAccountEndpoint(profileOrUrl) {
@@ -136,8 +130,8 @@ export function detectAccountEndpoint(profileOrUrl) {
   const custom = isObj && typeof profileOrUrl.accountEndpoint === 'string' ? profileOrUrl.accountEndpoint.trim() : '';
   const official = isOfficialBaseUrl(baseUrl);
 
-  if (custom !== '') {
-    return { kind: official ? 'official' : 'relay', template: custom };
+  if (!official && custom !== '') {
+    return { kind: 'relay', template: custom };
   }
 
   let hostname = '';

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -15,6 +15,7 @@ import { createCollectTool } from '../../src/host/tools/collect.js';
 import { registerTools } from '../../src/host/tools/index.js';
 import { createQueryTool } from '../../src/host/tools/query.js';
 import { createScoutTool } from '../../src/host/tools/scout.js';
+import { createStatusTool } from '../../src/host/tools/status.js';
 
 function makeMockRes() {
   return {
@@ -99,6 +100,54 @@ test('scout: count aggregates actual receipts and stops after the charged query'
   assertMatchesSchema(counted, tool.output.schema);
   assertLosslessJson(tool.output.presentationMeta(args, counted));
   assert.match(tool.output.render(args, counted)[0].text, /3 F 点/u);
+});
+
+test('routes: testing a draft neither replaces the saved account cache nor carries relay settings to the official host', async () => {
+  const ctx = {};
+  const store = createConfigStore(ctx, { profiles: [
+    {
+      id: 'one', apiKey: 'fixture-only', baseUrl: 'https://service.example.test',
+      accountEndpoint: 'https://account.example.test/saved', capabilities: { host: 'disabled' },
+    },
+    { id: 'two' },
+  ] });
+  const requests = [];
+  const client = createFofaClient({
+    fetchImpl: async (url) => {
+      const { host, pathname } = new URL(url);
+      requests.push(host + pathname);
+      return Response.json({ error: false, valid: true, vip_level: 2, todayRemaining: pathname === '/saved' ? 123 : 7 });
+    },
+  });
+  let handler;
+  registerRoutes({ ctx, store, client, webServer: { register: (opts) => { handler = opts.handler; } } });
+  const post = async (route, body) => {
+    const res = makeMockRes();
+    await handler(makeMockReq('POST', '/plugins/dsh-fofatoto/' + route, { [GUARD_HEADER]: '1' }, body), res);
+    assert.equal(res.json().ok, true);
+    return res.json();
+  };
+  const account = () => client.getAccount({ profile: store.getActiveProfile(), key: 'fixture-only', policy: store.getPolicy() });
+  assert.equal((await account()).account.todayRemaining, 123);
+  const draft = await post('test', { id: 'one', accountEndpoint: 'https://account.example.test/draft' });
+  assert.equal(draft.account.todayRemaining, 7);
+  assert.equal(draft.accountHost, 'account.example.test');
+  const saved = await account();
+  assert.equal(saved.cached, true);
+  assert.equal(saved.account.todayRemaining, 123);
+
+  const official = { id: 'one', baseUrl: 'https://fofa.info', accountEndpoint: 'https://account.example.test/old' };
+  assert.equal((await post('test', official)).accountHost, 'fofa.info');
+  assert.deepEqual(requests, ['account.example.test/saved', 'account.example.test/draft', 'fofa.info/api/v1/info/my']);
+  const templated = await post('test', { id: 'one', accountEndpoint: 'https://{key}.example.test/draft' });
+  assert.equal(templated.accountHost, 'redacted.example.test');
+  assert.doesNotMatch(JSON.stringify(templated), /fixture-only/i);
+  const changed = await post('profile', { ...official, action: 'save' });
+  assert.equal(changed.profiles[0].accountEndpoint, '');
+  assert.deepEqual(changed.profiles[0].capabilities, { host: 'auto', stats: 'auto' });
+  assert.equal(changed.reconfigApplied, false);
+  assert.equal((await post('profile', { action: 'activate', id: 'two' })).reconfigApplied, false);
+  assert.equal((await post('profile', { action: 'delete', id: 'one' })).reconfigApplied, false);
 });
 
 test('routes: new profiles get distinct credentials and failed persistence preserves keys', async () => {
@@ -280,6 +329,10 @@ test('fofa-recon: bundled examples reconcile local services without losing the s
   assert.equal(result.jobId, jobs[0].jobId);
   assert.equal(result.sourcePath, path);
   assert.equal(result.partial, false);
+  assert.equal(result.sourcePartial, true);
+  assert.equal(result.sourceStoppedReason, 'time-budget');
+  assertMatchesSchema(result, tool.output.schema);
+  assert.match(tool.output.render(transform, result)[0].text, /源作业未完成.*time-budget/u);
   assert.equal(result.written, 2);
   assert.equal(result.duplicatesSkipped, 1);
   assert.equal(result.format, 'csv');
@@ -288,6 +341,65 @@ test('fofa-recon: bundled examples reconcile local services without losing the s
     { ip: '192.0.2.1', port: '443', protocol: 'https' },
   ]);
   assert.deepEqual((await tool.execute(list)).jobs, jobs);
+});
+
+test('collect: local deduplication preserves incomplete keys and TXT projects exactly one requested field', async (t) => {
+  const outputDir = await mkdtemp(join(tmpdir(), 'fft-dataset-'));
+  t.after(() => rm(outputDir, { recursive: true, force: true }));
+  const store = createConfigStore({}, { policy: { outputDir } });
+  const tool = createCollectTool({ ctx: {}, store });
+  const path = join(outputDir, 'rows.jsonl');
+  const rows = [
+    { ip: '', title: 'first', port: 80 },
+    { ip: null, title: 'second', port: 80 },
+    { ip: '192.0.2.1', title: 'third\r\nline', port: 80 },
+    { ip: '192.0.2.1', title: '', port: 80 },
+  ];
+  await writeFile(path, rows.map((row) => JSON.stringify(row)).join('\n'));
+  await saveCheckpoint(outputDir, {
+    jobId: 'local', path, format: 'jsonl', columns: Object.keys(rows[0]), queries: ['fixture'],
+    written: rows.length, partial: false, stoppedReason: 'complete',
+  });
+  const run = (args) => tool.execute({ jobId: 'local', action: 'transform', ...args });
+  const distinct = await run({ dedupBy: 'ip,port' });
+  assert.equal(distinct.missingKeyRows, 2);
+  assert.equal(distinct.duplicatesSkipped, 1);
+  assert.equal(distinct.written, 3);
+  assert.equal(distinct.sourcePartial, false);
+  assert.deepEqual((await readDatasetRows(distinct.path, 'jsonl')).map((row) => row.title), rows.slice(0, 3).map((row) => row.title));
+  const titles = await run({ fields: 'title', format: 'txt' });
+  assertMatchesSchema(titles, tool.output.schema);
+  assert.equal(await readFile(titles.path, 'utf8'), 'first\nsecond\nthird line\n');
+  assert.equal(titles.skippedEmptyRows, 1);
+  assert.equal(titles.written, 3);
+  assert.match(tool.output.render({}, titles)[0].text, /跳过 1 行空值/u);
+  await assert.rejects(run({ fields: 'title,port', format: 'txt' }), /CSV/u);
+});
+
+test('status and collect: job totals survive independent list, status and card preview limits', async (t) => {
+  const outputDir = await mkdtemp(join(tmpdir(), 'fft-job-count-'));
+  t.after(() => rm(outputDir, { recursive: true, force: true }));
+  const ctx = {};
+  const store = createConfigStore(ctx, { profiles: [{ id: 'test', apiKey: 'fixture-only' }], policy: { outputDir } });
+  const client = {
+    getAccount: async () => ({ account: { valid: true }, httpStatus: 200 }),
+    describeCapabilities: () => ({}),
+  };
+  const collect = createCollectTool({ ctx, store });
+  const status = createStatusTool({ ctx, store, client });
+  for (let i = 0; i < 31; i++) await saveCheckpoint(outputDir, { jobId: 'job_' + i, format: 'jsonl' });
+  const list = await collect.execute({ action: 'list' });
+  assertMatchesSchema(list, collect.output.schema);
+  assert.equal(list.jobs.length, 30);
+  assert.equal(list.totalJobs, 31);
+  assert.match(collect.output.render({}, list)[0].text, /共 31 .*最近 30/u);
+  const meta = collect.output.presentationMeta({}, list);
+  assert.equal(meta.jobs.length, 15);
+  assert.equal(meta.totalJobs, 31);
+  const summary = await status.execute({});
+  assert.equal(summary.datasetTotal, 31);
+  assert.equal(summary.datasets.length, 10);
+  assert.doesNotMatch(status.output.render({}, summary)[0].text, /查看全部/u);
 });
 
 test('tools: all 5 tools register, execute against mocked API, and produce lossless-JSON outputs & presentationMeta', async () => {

@@ -128,6 +128,11 @@ function unverifiedBoundary(job) {
   return '';
 }
 
+function jobStopReason(job) {
+  if (job.stoppedReason !== 'fpoint-guard' && unverifiedBoundary(job)) return 'cursor-boundary';
+  return job.stoppedReason || (job.partial ? 'running' : 'complete');
+}
+
 function isJobResumable(job) {
   if (!job || job.partial !== true || job.format === 'json' || unverifiedBoundary(job)) return false;
   if (['running', 'upstream-error', 'time-budget', 'fpoint-guard'].includes(job.stoppedReason)) return true;
@@ -745,6 +750,7 @@ async function runCollection({
       total: totalSum,
       written: sink.count,
       newRows,
+      skippedEmptyRows: sink.skippedEmptyRows,
       rowsFetched,
       duplicatesSkipped,
       apiCalls,
@@ -1053,15 +1059,16 @@ export async function transformDataset({ ctx, policy, profileCount = 1, args, ex
   });
 
   const afterFilterCount = filtered.length;
+  let missingKeyRows = 0;
   if (dedupFields.length > 0) {
     const seen = new Set();
     const deduped = [];
     for (const row of filtered) {
-      const k = dedupKey(row, dedupFields);
-      if (!seen.has(k)) {
-        seen.add(k);
-        deduped.push(row);
-      }
+      const k = dedupKey(row, dedupFields, { requireComplete: true });
+      if (k === null) missingKeyRows += 1;
+      else if (seen.has(k)) continue;
+      else seen.add(k);
+      deduped.push(row);
     }
     filtered = deduped;
   }
@@ -1094,16 +1101,20 @@ export async function transformDataset({ ctx, policy, profileCount = 1, args, ex
     action: 'transform',
     jobId,
     sourcePath: manifest.path,
+    sourcePartial: manifest.partial === true,
+    sourceStoppedReason: jobStopReason(manifest),
     path: sink.path,
     metaPath: '',
     format: outFormat,
-    queries: manifest.queries,
+    queries: manifest.queries ?? [],
     query: manifest.queries?.[0] || '',
     total: sourceRows.length,
     written,
     newRows: written,
     rowsFetched: 0,
     duplicatesSkipped: afterFilterCount - filtered.length,
+    missingKeyRows,
+    skippedEmptyRows: sink.skippedEmptyRows,
     apiCalls: 0,
     batches: 0,
     partial: false,
@@ -1128,13 +1139,14 @@ export async function transformDataset({ ctx, policy, profileCount = 1, args, ex
   return out;
 }
 
-/** List all dataset jobs in the active session's output directory (0 quota). */
+/** Count the entire directory, but return only the most recent jobs. */
 export async function listDatasets({ ctx, policy, exec }) {
   const outputDir = await resolveOutputDir(ctx, policy, exec);
   const jobs = await listCheckpoints(outputDir);
   return {
     action: 'list',
     outputDir,
+    totalJobs: jobs.length,
     jobs: jobs.slice(0, 30).map((j) => ({
       jobId: String(j.jobId || ''),
       profileId: String(j.profileId || ''),
@@ -1146,9 +1158,7 @@ export async function listDatasets({ ctx, policy, exec }) {
       written: Number(j.written || 0),
       total: Number(j.total || 0),
       partial: j.partial === true,
-      stoppedReason: j.stoppedReason !== 'fpoint-guard' && unverifiedBoundary(j)
-        ? 'cursor-boundary'
-        : j.stoppedReason || 'complete',
+      stoppedReason: jobStopReason(j),
       resumable: isJobResumable(j),
       updatedAt: String(j.updatedAt || ''),
     })),

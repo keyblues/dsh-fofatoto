@@ -105,7 +105,7 @@ export function renderStatus(value) {
       lines.push(`- ${d.jobId}: ${d.written} 行 (${d.format}) · ${d.stoppedReason} · ${d.query}`);
     }
     if (totalCount > shown.length) {
-      lines.push(`… 另有 ${totalCount - shown.length} 个作业，可调用 fofa_collect(action="list") 查看全部。`);
+      lines.push(`… 另有 ${totalCount - shown.length} 个作业。fofa_collect(action="list") 展示最近的作业。`);
     }
   }
   return lines.join('\n');
@@ -117,6 +117,12 @@ function profileTag(value) {
   return name ? `[账号 ${name}]` : '';
 }
 
+function formatFpoint(value) {
+  if (!value.fpointTripped) return '0 F 点';
+  const consumed = value.costReceipt?.reportedConsumedFpoint ?? value.reportedConsumedFpoint;
+  return consumed > 0 ? `⚠️ F 点熔断 · 已消耗 ${consumed} F 点` : '⚠️ 已触发 F 点熔断';
+}
+
 export function renderScout(value) {
   const tag = profileTag(value);
   const prefix = tag ? `${tag} ` : '';
@@ -124,8 +130,7 @@ export function renderScout(value) {
     ? `⚠️ 语法提醒：${value.warnings.join('；')}`
     : '';
   if (value.mode === 'count') {
-    const charge = value.fpointTripped ? `F 点熔断 · 已消耗 ${value.costReceipt.reportedConsumedFpoint} F 点` : '0 F 点';
-    const lines = [`${prefix}规模摸底完成（共 ${value.items?.length || 0} 条查询 · ${charge}）`];
+    const lines = [`${prefix}规模摸底完成（共 ${value.items?.length || 0} 条查询 · ${formatFpoint(value)}）`];
     if (warnLine) lines.push(warnLine);
     for (const item of value.items || []) {
       lines.push(`- ${item.query} => ${item.ok ? `命中 ${item.total} 条` : `校验/请求失败：${item.error}`}`);
@@ -134,7 +139,7 @@ export function renderScout(value) {
   }
   if (value.mode === 'stats') {
     const fallbackNote = value.usedFallback ? '（中转/等级回退本地样本统计）' : '';
-    const lines = [`${prefix}统计聚合完成${fallbackNote} · 命中 ${value.total} 条`];
+    const lines = [`${prefix}统计聚合完成${fallbackNote} · 命中 ${value.total} 条 · ${formatFpoint(value)}`];
     if (warnLine) lines.push(warnLine);
     if (value.distinct && Object.keys(value.distinct).length > 0) {
       lines.push(`唯一计数：${Object.entries(value.distinct).map(([k, v]) => `${k}=${v}`).join(', ')}`);
@@ -148,7 +153,7 @@ export function renderScout(value) {
   // host mode
   const fallbackNote = value.usedFallback ? '（回退普通检索聚合）' : '';
   const lines = [
-    `${prefix}主机画像 ${value.host}${fallbackNote} · IP ${value.ip || '—'} · ${value.countryName || value.countryCode || '—'} · ${value.org || '—'}`,
+    `${prefix}主机画像 ${value.host}${fallbackNote} · IP ${value.ip || '—'} · ${value.countryName || value.countryCode || '—'} · ${value.org || '—'} · ${formatFpoint(value)}`,
   ];
   if (Array.isArray(value.ports) && value.ports.length > 0) lines.push(`开放端口：${value.ports.join(', ')}`);
   if (Array.isArray(value.protocols) && value.protocols.length > 0) lines.push(`协议：${value.protocols.join(', ')}`);
@@ -165,7 +170,7 @@ export function renderQuery(value) {
     `本页 ${value.rows?.length || 0} 条`,
     `去重 IP ${value.localStats?.uniqueIps ?? 0}`,
     value.cached ? '缓存命中 (0 额度)' : '实时查询',
-    value.fpointTripped ? '⚠️ 检测到 F 点消耗' : '0 F 点',
+    formatFpoint(value),
   ].filter(Boolean).join(' · ');
 
   const lines = [header, `语句：${value.query}`, `字段：${value.fields}`];
@@ -191,12 +196,12 @@ export function renderQuery(value) {
       lines.push(cols.map((c) => truncateCell(c === 'url' ? (row.url || buildUrl(row)) : row[c], 120) || '—').join(' | '));
     }
     if (value.rows.length > shown.length) {
-      lines.push(`… 另有 ${value.rows.length - shown.length} 条已在卡片预览；如需全量落盘与加工请调用 fofa_collect。`);
+      lines.push(`… 此处仅显示本页前 ${shown.length} 条，另有 ${value.rows.length - shown.length} 条未展示。`);
     }
   } else {
     lines.push('本页无匹配记录。');
   }
-  if (value.total > (value.rows?.length || 0)) {
+  if (!value.fpointTripped && value.total > (value.rows?.length || 0)) {
     lines.push(`提示：总命中 ${value.total} 条，当前返回 ${value.rows?.length || 0} 条。如需全量采集导出请使用 fofa_collect(action="start")。`);
   }
   return lines.join('\n');
@@ -206,8 +211,10 @@ export function renderCollect(value) {
   if (value.action === 'list') {
     const jobs = value.jobs || [];
     if (jobs.length === 0) return `目录 ${value.outputDir} 下暂无采集作业。`;
+    const total = value.totalJobs ?? jobs.length;
+    const preview = total > jobs.length ? `，显示最近 ${jobs.length} 个` : '';
     return [
-      `共 ${jobs.length} 个数据集作业（${value.outputDir}）：`,
+      `共 ${total} 个数据集作业${preview}（${value.outputDir}）`,
       ...jobs.map((j) => {
         const who = j.profileName || j.profileId ? ` · 账号 ${j.profileName || j.profileId}` : '';
         return `- ${j.jobId}: ${j.written} 行 (${j.format}) · ${j.stoppedReason}${who} · ${j.path}`;
@@ -215,12 +222,15 @@ export function renderCollect(value) {
     ].join('\n');
   }
   const acctTag = profileTag(value);
-  const tag = value.action === 'transform' ? '本地加工完成 (0 额度 · 0 F 点)' : value.partial ? `采集暂停 (${value.stoppedReason})` : '采集完成';
+  const tag = value.action === 'transform' ? '本地加工完成 (0 额度)' : value.partial ? `采集暂停 (${value.stoppedReason})` : '采集完成';
   const bits = [acctTag, tag, `jobId=${value.jobId}`, `${value.format}`, `累计 ${value.written} 行`].filter(Boolean);
   if (value.action !== 'transform') bits.push(`本次新增 ${value.newRows} 行`);
   if (value.apiCalls !== undefined) bits.push(`API ${value.apiCalls} 次`);
-  if (value.fpointTripped) bits.push('⚠️ 已触发 F 点熔断');
+  bits.push(formatFpoint(value));
   const lines = [bits.join(' · '), `输出路径：${value.path}`];
+  if (value.sourcePartial) lines.push(`⚠️ 源作业未完成（${value.sourceStoppedReason}），仅处理已有记录。`);
+  if (value.missingKeyRows) lines.push(`去重字段不完整，${value.missingKeyRows} 行未参与去重。`);
+  if (value.skippedEmptyRows) lines.push(`TXT 已跳过 ${value.skippedEmptyRows} 行空值。`);
   if (Array.isArray(value.warnings) && value.warnings.length > 0) {
     lines.push(`⚠️ 提醒：${value.warnings.join('；')}`);
   }
@@ -230,10 +240,11 @@ export function renderCollect(value) {
   if (value.stoppedReason === 'dedup-saturated') {
     lines.push('提示：连续多批命中均与已采集去重键重复（0 新增），已保护性停止以节省 API 额度。');
   }
-  if (value.resumable) {
+  if (value.resumable && !value.fpointTripped) {
     lines.push(`断点续拉：fofa_collect(action="resume", jobId="${value.jobId}")`);
   }
-  lines.push(`二次加工：fofa_collect(action="transform", jobId="${value.jobId}", ...)`);
+  if (value.action === 'transform') lines.push(`源文件：${value.sourcePath}（jobId 仍指向源作业）`);
+  else if (value.format !== 'txt') lines.push(`二次加工：fofa_collect(action="transform", jobId="${value.jobId}", ...)`);
   return lines.join('\n');
 }
 

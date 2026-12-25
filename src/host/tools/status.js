@@ -138,7 +138,7 @@ export function createStatusTool({ ctx, store, client }) {
           skipCache: args?.refresh === true,
         });
         const caps = client.describeCapabilities({ profile, key: resolvedKey, account });
-        const listResult = await listDatasets({ ctx, policy: config.policy, exec }).catch(() => ({ jobs: [] }));
+        const listResult = await listDatasets({ ctx, policy: config.policy, exec }).catch(() => ({ totalJobs: 0, jobs: [] }));
 
         return {
           httpStatus,
@@ -158,7 +158,7 @@ export function createStatusTool({ ctx, store, client }) {
             baseUrl: p.baseUrl,
             active: p.id === config.activeProfile,
           })),
-          datasetTotal: (listResult.jobs || []).length,
+          datasetTotal: listResult.totalJobs,
           datasets: (listResult.jobs || []).slice(0, 10).map((j) => ({
             jobId: j.jobId,
             path: j.path,

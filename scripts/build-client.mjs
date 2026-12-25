@@ -20,6 +20,7 @@ const OUT_FILE = join(ROOT, 'client.js');
 
 const MODULE_ORDER = [
   { id: 'shared/constants', file: 'src/shared/constants.js' },
+  { id: 'shared/endpoints', file: 'src/shared/endpoints.js' },
   { id: 'shared/fields', file: 'src/shared/fields.js' },
   { id: 'shared/query-lint', file: 'src/shared/query-lint.js' },
   { id: 'client/i18n', file: 'src/client/i18n.js' },

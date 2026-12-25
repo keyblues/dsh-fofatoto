@@ -4,7 +4,6 @@
  */
 
 import {
-  CAPABILITY_MODES,
   DEFAULT_API_KEY_ENV,
   DEFAULT_BASE_URL,
   DEFAULT_CREDENTIAL_REF,
@@ -22,6 +21,7 @@ import {
   PLUGIN_MODULE,
   PLUGIN_ROW_ID,
 } from '../shared/constants.js';
+import { relayOptions } from '../shared/endpoints.js';
 
 export const ENDPOINT_UNEDITABLE_MESSAGE = `此环境不支持在插件页保存配置。请修改 cordis.patch.yml 中 ${PLUGIN_ROW_ID} 的 config。`;
 
@@ -58,10 +58,6 @@ export function sanitizeProfileId(rawId, fallback = DEFAULT_PROFILE_ID) {
   return cleaned || fallback;
 }
 
-function normalizeCapability(value, fallback = 'auto') {
-  return CAPABILITY_MODES.includes(value) ? value : fallback;
-}
-
 function defaultCredentialRef(id) {
   return id === DEFAULT_PROFILE_ID
     ? DEFAULT_CREDENTIAL_REF
@@ -82,21 +78,17 @@ export function normalizeProfile(raw, index = 0) {
   const src = raw !== null && typeof raw === 'object' ? raw : {};
   const fallbackId = index === 0 ? DEFAULT_PROFILE_ID : `profile-${index + 1}`;
   const id = sanitizeProfileId(src.id, fallbackId);
-  const caps = src.capabilities !== null && typeof src.capabilities === 'object' ? src.capabilities : {};
+  const baseUrl = normalizeBaseUrl(src.baseUrl, DEFAULT_BASE_URL);
 
   return {
     id,
     name: text(src.name, id === DEFAULT_PROFILE_ID ? '默认源' : id),
-    baseUrl: normalizeBaseUrl(src.baseUrl, DEFAULT_BASE_URL),
+    baseUrl,
     credentialRef: text(src.credentialRef, defaultCredentialRef(id)),
     apiKeyEnv: text(src.apiKeyEnv, id === DEFAULT_PROFILE_ID ? DEFAULT_API_KEY_ENV : ''),
     apiKey: text(src.apiKey),
-    accountEndpoint: text(src.accountEndpoint),
     fofatotoConfigPath: text(src.fofatotoConfigPath),
-    capabilities: {
-      host: normalizeCapability(caps.host, 'auto'),
-      stats: normalizeCapability(caps.stats, 'auto'),
-    },
+    ...relayOptions(baseUrl, src.accountEndpoint, src.capabilities),
   };
 }
 

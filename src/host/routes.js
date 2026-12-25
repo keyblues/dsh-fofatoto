@@ -10,9 +10,11 @@ import {
   GUARD_HEADER,
   ROUTE_PREFIX,
 } from '../shared/constants.js';
+import { relayOptions } from '../shared/endpoints.js';
 import { allocateCredentialRef, normalizeBaseUrl, normalizeProfile, sanitizeProfileId, text } from './config.js';
 import { resolveProfileKey, resolveStoredProfileKey, writeProfileKey } from './credentials.js';
 import { apiErrorDetail, FofaApiError, redactKey } from './fofa-client.js';
+import { detectAccountEndpoint, expandAccountEndpoint } from './membership.js';
 
 function allocateUniqueProfileId(existingProfiles, preferredName) {
   const used = new Set(existingProfiles.map((p) => p.id));
@@ -112,9 +114,9 @@ async function updateProfile(ctx, store, client, body) {
   if (action === 'activate' || action === 'delete') {
     if (!existing) return { ok: false, error: '配置源 "' + target + '" 不存在。' };
     if (action === 'activate') {
-      await store.update((draft) => ({ ...draft, activeProfile: target }));
+      const result = await store.update((draft) => ({ ...draft, activeProfile: target }));
       client.invalidateScope(target);
-      return { ...(await buildUiState(ctx, store)), saved: true };
+      return { ...(await buildUiState(ctx, store)), saved: true, reconfigApplied: result.persisted };
     }
     if (config.profiles.length <= 1) return { ok: false, error: '至少保留一个配置源。' };
 
@@ -130,7 +132,7 @@ async function updateProfile(ctx, store, client, body) {
       await writeProfileKey(ctx, existing, '').catch(() => {});
     }
     client.invalidateScope(target);
-    return { ...(await buildUiState(ctx, store)), deleted: true };
+    return { ...(await buildUiState(ctx, store)), deleted: true, reconfigApplied: result.persisted };
   }
 
   if (action === 'clearKey') {
@@ -263,7 +265,7 @@ export function registerRoutes({ ctx, webServer, store, client }) {
           host: CAPABILITY_MODES.includes(body.capabilities?.host) ? body.capabilities.host : baseProfile.capabilities.host,
           stats: CAPABILITY_MODES.includes(body.capabilities?.stats) ? body.capabilities.stats : baseProfile.capabilities.stats,
         };
-        const testProfile = { ...baseProfile, baseUrl, accountEndpoint, capabilities: testCaps };
+        const testProfile = { ...baseProfile, baseUrl, ...relayOptions(baseUrl, accountEndpoint, testCaps) };
 
         const failure = {
           ok: false,
@@ -293,8 +295,11 @@ export function registerRoutes({ ctx, webServer, store, client }) {
             key: resolved.key,
             policy: config.policy,
             skipCache: true,
+            cacheResult: false,
           });
           const caps = client.describeCapabilities({ profile: testProfile, key: resolved.key, account });
+          // Custom templates can put {key} in the hostname. Keep it out of the receipt.
+          const displayUrl = expandAccountEndpoint(detectAccountEndpoint(testProfile), baseUrl, 'redacted');
           sendJson(res, 200, {
             ok: account.valid === true,
             httpStatus,
@@ -303,6 +308,7 @@ export function registerRoutes({ ctx, webServer, store, client }) {
             latencyMs: Date.now() - startedAt,
             source: resolved.source,
             account,
+            accountHost: new URL(displayUrl).host,
             capabilities: {
               isOfficial: caps.isOfficial,
               host: caps.host,

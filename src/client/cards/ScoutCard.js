@@ -44,6 +44,15 @@ export function renderScoutBody({ t, model }) {
     ]);
   }
 
+  function finish() {
+    nodes.push(detailsCard(items));
+    if (Array.isArray(model.warnings) && model.warnings.length > 0) {
+      nodes.push(cardNote(model.warnings.join('；'), 'warn'));
+    }
+    if (model.fpointTripped) nodes.push(cardNote(t('tool.fpointAlert'), 'warn'));
+    return nodes;
+  }
+
   if (model.mode === 'count') {
     if (model.profile?.multiProfile === true) {
       items.push([
@@ -69,11 +78,7 @@ export function renderScoutBody({ t, model }) {
         !entry.ok && entry.error ? h('div', { className: 'fft_detailsSubtitle' }, entry.error) : null,
       ]);
     }
-    nodes.push(detailsCard(items));
-    if (Array.isArray(model.warnings) && model.warnings.length > 0) {
-      nodes.push(cardNote(model.warnings.join('；'), 'warn'));
-    }
-    return nodes;
+    return finish();
   }
 
   if (model.mode === 'stats') {
@@ -98,12 +103,7 @@ export function renderScoutBody({ t, model }) {
       .filter(([, list]) => Array.isArray(list) && list.length > 0)
       .map(([dim, list]) => barChartView({ title: dim, buckets: list }));
     if (charts.length > 0) items.push([h('div', { className: 'fft_chartsGrid' }, ...charts)]);
-    nodes.push(detailsCard(items));
-    if (Array.isArray(model.warnings) && model.warnings.length > 0) {
-      nodes.push(cardNote(model.warnings.join('；'), 'warn'));
-    }
-    if (model.fpointTripped) nodes.push(cardNote(t('tool.fpointAlert'), 'warn'));
-    return nodes;
+    return finish();
   }
 
   // host mode
@@ -140,7 +140,5 @@ export function renderScoutBody({ t, model }) {
         )
       : null,
   ]);
-  nodes.push(detailsCard(items));
-  if (model.fpointTripped) nodes.push(cardNote(t('tool.fpointAlert'), 'warn'));
-  return nodes;
+  return finish();
 }

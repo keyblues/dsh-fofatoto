@@ -1,7 +1,7 @@
 /**
  * Incremental streaming file writers with per-batch `datasync()` durability.
  * Supports CSV (UTF-8 BOM), JSONL (line-delimited JSON, resumable),
- * JSON (standard array, finalized on close), and TXT (ip/domain/url).
+ * JSON (standard array, finalized on close), and TXT (one field or a URL list).
  */
 
 import { open, unlink } from 'node:fs/promises';
@@ -18,18 +18,17 @@ export function csvCell(value) {
 /** Determine TXT export mode from exported columns. */
 export function txtMode(columns) {
   const set = new Set(columns);
-  if (set.size === 1 && set.has('ip')) return 'ip';
-  if (set.size === 1 && set.has('domain')) return 'domain';
+  if (set.size === 1) return columns[0];
+  if (!set.has('host') && !set.has('url') && !set.has('ip')) {
+    throw new Error('TXT 多字段输出需要 host、url 或 ip 以生成地址列表。保留多列请使用 CSV 或 JSONL。');
+  }
   return 'url';
 }
 
 /** Format one TXT output line (empty string drops the line). */
-export function txtLine(row, mode) {
-  if (mode === 'ip') return row.ip === undefined || row.ip === null ? '' : String(row.ip).trim();
-  if (mode === 'domain') return row.domain === undefined || row.domain === null ? '' : String(row.domain).trim();
-  const url = buildUrl(row);
-  if (url !== '') return url;
-  return row.ip === undefined || row.ip === null ? '' : String(row.ip).trim();
+export function txtLine(row, mode, allowIpFallback = true) {
+  const value = mode === 'url' ? buildUrl(row) || (allowIpFallback ? row.ip : '') : row[mode];
+  return String(value ?? '').replace(/[\r\n]+/gu, ' ').trim();
 }
 
 /** Open an incremental export writer that flushes and `datasync()`s every batch. */
@@ -54,6 +53,7 @@ export async function openSink({ path, format, columns, mode, append = false, in
     columns,
     mode,
     count: append ? initialCount : 0,
+    skippedEmptyRows: 0,
     startCount: append ? initialCount : 0,
     async writeRows(rows, beforeWrite) {
       if (rows.length === 0) return 0;
@@ -87,11 +87,12 @@ export async function openSink({ path, format, columns, mode, append = false, in
       } else {
         const lines = [];
         for (const row of rows) {
-          const line = txtLine(row, mode);
+          const line = txtLine(row, mode, columns.length > 1);
           if (line !== '') lines.push(line);
         }
         chunk = lines.length === 0 ? '' : `${lines.join('\n')}\n`;
         written = lines.length;
+        sink.skippedEmptyRows += rows.length - written;
       }
 
       if (beforeWrite) await beforeWrite({ start: offset, end: offset + Buffer.byteLength(chunk), count: written });

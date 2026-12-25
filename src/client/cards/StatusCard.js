@@ -67,7 +67,7 @@ export function renderStatusBody({ t, model }) {
           h('span', null, `${d.written} ${t('tool.rows')} · ${d.format} · ${clip(d.query, 44)}`),
         ),
       ),
-      totalDatasets > 5 ? h('div', { className: 'fft_detailsSubtitle' }, `+${totalDatasets - 5} more`) : null,
+      totalDatasets > 5 ? h('div', { className: 'fft_detailsSubtitle' }, `+${totalDatasets - 5} ${t('tool.more')}`) : null,
     ]);
   }
 
