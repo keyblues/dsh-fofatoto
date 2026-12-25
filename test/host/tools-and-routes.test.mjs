@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { GUARD_HEADER, TOOL_NAMES } from '../../src/shared/constants.js';
+import { readDatasetRows, saveCheckpoint } from '../../src/host/collect/checkpoint.js';
 import { createConfigStore } from '../../src/host/config.js';
 import { createFofaClient, extractCostReceipt } from '../../src/host/fofa-client.js';
 import { registerRoutes } from '../../src/host/routes.js';
 import { mountReconSkill } from '../../src/host/skill.js';
+import { createCollectTool } from '../../src/host/tools/collect.js';
 import { registerTools } from '../../src/host/tools/index.js';
 import { createQueryTool } from '../../src/host/tools/query.js';
 import { createScoutTool } from '../../src/host/tools/scout.js';
@@ -239,6 +241,54 @@ function assertMatchesSchema(value, schema, path = '$') {
     }
   }
 }
+
+test('fofa-recon: bundled examples reconcile local services without losing the source job status', async (t) => {
+  const outputDir = await mkdtemp(join(tmpdir(), 'fft-skill-'));
+  t.after(() => rm(outputDir, { recursive: true, force: true }));
+  const skills = [];
+  const ctx = {
+    effect: (fn) => fn(),
+    get: (name) => name === 'skills' ? { register: (skill) => skills.push(skill) } : undefined,
+  };
+  mountReconSkill(ctx);
+  const [skill] = skills;
+  assert.equal(skill.name, 'fofa-recon');
+  assert.equal(skill.provider, 'dsh-fofatoto');
+  assert.equal(skill.source, 'bundled');
+  const examples = Array.from(skill.content.matchAll(/^~~~json\r?\n([\s\S]*?)^~~~/gmu), (m) => JSON.parse(m[1]));
+  assert.deepEqual(examples.map((args) => args.action), ['list', 'transform']);
+  const [list, transform] = examples;
+  const store = { get: () => ({ profiles: [], policy: { outputDir } }) };
+  const tool = createCollectTool({ ctx, store });
+  for (const args of examples) assertMatchesSchema(args, tool.parameters);
+
+  const rows = [
+    { ip: '192.0.2.1', port: 80, protocol: 'http' },
+    { ip: '192.0.2.1', port: 443, protocol: 'https' },
+    { ip: '192.0.2.1', port: 443, protocol: 'https' },
+  ];
+  const path = join(outputDir, 'inventory.jsonl');
+  await writeFile(path, rows.map((row) => JSON.stringify(row)).join('\n'));
+  await saveCheckpoint(outputDir, {
+    jobId: 'job_inventory', path, format: 'jsonl', columns: Object.keys(rows[0]),
+    written: rows.length, partial: true, stoppedReason: 'time-budget',
+  });
+  const { jobs } = await tool.execute(list);
+  assert.equal(jobs[0].partial, true);
+  const result = await tool.execute({ ...transform, jobId: jobs[0].jobId });
+  assert.equal(result.apiCalls, 0);
+  assert.equal(result.jobId, jobs[0].jobId);
+  assert.equal(result.sourcePath, path);
+  assert.equal(result.partial, false);
+  assert.equal(result.written, 2);
+  assert.equal(result.duplicatesSkipped, 1);
+  assert.equal(result.format, 'csv');
+  assert.deepEqual(await readDatasetRows(result.path, result.format), [
+    { ip: '192.0.2.1', port: '80', protocol: 'http' },
+    { ip: '192.0.2.1', port: '443', protocol: 'https' },
+  ]);
+  assert.deepEqual((await tool.execute(list)).jobs, jobs);
+});
 
 test('tools: all 5 tools register, execute against mocked API, and produce lossless-JSON outputs & presentationMeta', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'fft-tools-'));
