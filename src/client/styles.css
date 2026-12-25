@@ -172,7 +172,27 @@
   .fft_shimmerSweep, .fft_shimmerHighlight { animation: none; }
 }
 
-.fft_bodyWrap { flex-direction: column; display: flex; }
+.fft_bodyWrap { flex-direction: column; display: flex; min-width: 0; }
+.fft_inspectFallback {
+  display: inline-flex; align-self: flex-start; align-items: center; gap: 4px;
+  margin: 4px 0 2px 4px; padding: 2px 8px; border-radius: 999px; corner-shape: round;
+  border: .5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l1));
+  background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary);
+  font: inherit; font-size: 11px; line-height: 16px; cursor: pointer;
+  transition: opacity .1s ease;
+}
+@media (hover: hover) {
+  .fft_root[data-inspect-scope]:not(:hover) .fft_inspectFallback:not(:focus-visible) { opacity: 0; }
+  .fft_inspectFallback:hover {
+    background: var(--dsw-alias-interactive-bg-hover-solid, var(--dsw-alias-bg-layer-2));
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.fft_inspectFallback:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .fft_inspectFallback { transition: none; }
+}
+
 .fft_detailsCard {
   border: .5px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg);
   background: var(--dsw-alias-markdown-code-block); color: var(--dsw-alias-label-secondary);

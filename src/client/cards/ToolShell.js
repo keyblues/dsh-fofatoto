@@ -4,10 +4,23 @@
  */
 
 import React from 'react';
-import { chevronIcon, toolIcon } from '../icons.js';
+import { chevronIcon, inspectIcon, toolIcon } from '../icons.js';
 import { makeTranslator } from '../i18n.js';
 
 const h = React.createElement;
+
+// The bundle factory supplies DSH's require. Older hosts may lack the module or the export.
+let InspectButton;
+try {
+  InspectButton = require('@deepseek-ai/dsh-client-ui-primitives/client').InspectButton;
+} catch {
+  // Use the native button below when UI primitives are unavailable.
+}
+
+function inspectButtonView(label, onClick) {
+  if (InspectButton) return h(InspectButton, { label, onClick });
+  return h('button', { type: 'button', className: 'fft_inspectFallback', onClick }, inspectIcon(), label);
+}
 
 export function hasValue(value) {
   if (typeof value === 'number') return Number.isFinite(value);
@@ -205,6 +218,7 @@ export function createToolRow({ heads, bodies }) {
     const block = props?.block;
     const toolName = typeof props?.toolName === 'string' ? props.toolName : '';
     const openFile = props?.openFile;
+    const inspect = props?.inspect;
     const preparing = phase === 'preparing';
     const pending = phase !== 'result';
     const failed = !pending && block !== null && block !== undefined && block.isError === true;
@@ -309,11 +323,12 @@ export function createToolRow({ heads, bodies }) {
       } else {
         bodyNodes = [ioCard(t('tool.output'), clip(blockText(block), 1600), false)];
       }
+      if (typeof inspect === 'function') bodyNodes.push(inspectButtonView(t('tool.inspect'), inspect));
     }
 
     return h(
       'div',
-      { className: 'fft_root', 'data-tool': toolName, 'data-state': state },
+      { className: 'fft_root', 'data-inspect-scope': '', 'data-tool': toolName, 'data-state': state },
       statusText === null ? null : h('span', { className: 'fft_visuallyHidden' }, statusText),
       h(
         'div',

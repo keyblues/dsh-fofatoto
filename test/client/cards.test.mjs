@@ -104,7 +104,7 @@ function mount(react, card, props, withOwner = true) {
   };
 }
 
-async function loadClient({ modules } = {}) {
+async function loadClient({ modules, primitives } = {}) {
   const react = makeReact();
   const registrations = [];
   const dictionaries = [];
@@ -123,6 +123,7 @@ async function loadClient({ modules } = {}) {
   assert.equal(definition.id, 'dsh-fofatoto');
   const app = definition.factory((name) => {
     if (name === 'react') return react;
+    if (name === '@deepseek-ai/dsh-client-ui-primitives/client' && primitives !== undefined) return primitives;
     throw new Error(`unexpected require ${name}`);
   });
   assert.deepEqual(app.inject, ['slots', 'locale']);
@@ -496,6 +497,88 @@ test('client: all 5 tool cards render collapsed/expanded states, shimmer, F-poin
   });
   assert.equal(shimmerTexts[0], 'FOFA 检索');
   assert.equal(shimmerTexts[1], '[mingxing] port=443');
+});
+
+test('client: all tool cards place one host InspectButton after the expanded output', async () => {
+  const { registrations, react } = await loadClient({ primitives: { InspectButton: 'host-inspect' } });
+  const isInspect = (node) => node.type === 'host-inspect';
+  for (const { options, component } of registrations.filter((r) => r.options.name === 'tool.call.toolview')) {
+    const props = { toolName: options.key, phase: 'result', block: { content: [{ type: 'text', text: 'ok' }] } };
+    const inspect = () => assert.fail('inspect should not run during render');
+    const view = mount(react, component, { ...props, inspect });
+    assert.equal(view.collapsed.props['data-inspect-scope'], '');
+    assert.equal(find(view.collapsed, isInspect), null);
+
+    const tree = view.expanded();
+    assert.equal(tree.props['data-inspect-scope'], '');
+    const button = find(tree, isInspect);
+    assert.ok(button);
+    const body = byClass(tree, 'fft_bodyWrap')[0];
+    assert.equal(body.props.children.at(-1), button, 'only one entry, after the output');
+    assert.equal(button.props.label, '查看');
+    assert.equal(button.props.onClick, inspect);
+    assert.equal(byClass(tree, 'fft_inspectFallback').length, 0);
+
+    const withoutInspect = mount(react, component, props).expanded();
+    assert.equal(find(withoutInspect, isInspect), null);
+    const output = byClass(withoutInspect, 'fft_ioCard')[0];
+    assert.equal(byClass(withoutInspect, 'fft_bodyWrap')[0].props.children, output, 'no empty action bar');
+  }
+});
+
+test('client: Inspect follows the current call independently of disclosure and file actions', async () => {
+  const { registrations, react } = await loadClient({ primitives: { InspectButton: 'host-inspect' } });
+  const card = registrations.find((r) => r.options.key === 'fofa_collect').component;
+  const calls = [];
+  const render = (id) => {
+    react.begin();
+    return card({
+      toolName: 'fofa_collect', phase: 'result',
+      block: {
+        meta: { kind: 'collect', path: id },
+        content: [{ type: 'text', text: 'Full formatted result stored at /tmp/spill' }],
+      },
+      inspect: () => calls.push(id),
+      openFile: () => calls.push('file'),
+      useDisclosure: () => ({ expanded: true, toggle: () => calls.push('toggle') }),
+    });
+  };
+  document.documentElement.lang = 'en';
+  const first = render('first');
+  const second = render('second');
+  assert.deepEqual(calls, []);
+  for (const tree of [first, second]) {
+    const children = byClass(tree, 'fft_bodyWrap')[0].props.children;
+    assert.equal(children.at(-2).props.className, 'fft_note');
+    assert.equal(children.at(-1).props.label, 'Inspect');
+    children.at(-1).props.onClick();
+  }
+  assert.deepEqual(calls, ['first', 'second']);
+  byClass(first, 'fft_detailsPath')[0].props.onClick();
+  assert.deepEqual(calls, ['first', 'second', 'file']);
+});
+
+test('client: older hosts get a keyboard-accessible native button only when inspect is callable', async () => {
+  for (const primitives of [undefined, {}]) {
+    const { registrations, react } = await loadClient({ primitives });
+    const card = registrations.find((r) => r.options.key === 'fofa_status').component;
+    const props = { toolName: 'fofa_status', phase: 'result', block: { isError: true } };
+    let calls = 0;
+    const view = mount(react, card, { ...props, inspect: () => { calls += 1; } }, false);
+    assert.equal(byClass(view.collapsed, 'fft_inspectFallback').length, 0);
+    const tree = view.expanded();
+    const [button] = byClass(tree, 'fft_inspectFallback');
+    assert.equal(button.type, 'button');
+    assert.equal(button.props.type, 'button');
+    assert.equal(find(button, (n) => n.type === 'svg').props['aria-hidden'], 'true');
+    assert.deepEqual(textsOf(button), ['查看']);
+    const [row] = byClass(tree, 'fft_row');
+    assert.equal(byClass(row, 'fft_inspectFallback').length, 0);
+    button.props.onClick();
+    assert.equal(calls, 1);
+    const missing = mount(react, card, { ...props, inspect: true }).expanded();
+    assert.equal(byClass(missing, 'fft_inspectFallback').length, 0);
+  }
 });
 
 test('client: stylesheet uses DSH host theme tokens only', async () => {

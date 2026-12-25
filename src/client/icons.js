@@ -39,6 +39,17 @@ export function chevronIcon(open, className, key) {
   );
 }
 
+export function inspectIcon(size = 12) {
+  return outlineIcon(
+    [
+      outlinePath('M5 4.5 1.5 8 5 11.5 M11 4.5 14.5 8 11 11.5 M9.4 3.5 6.6 12.5', {
+        strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round',
+      }),
+    ],
+    size,
+  );
+}
+
 export function copyIcon(size = 12) {
   return outlineIcon(
     [
