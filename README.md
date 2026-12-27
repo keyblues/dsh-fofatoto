@@ -6,7 +6,7 @@
 [![GitHub 发布版](https://img.shields.io/github/v/release/keyblues/dsh-fofatoto?style=flat-square)](https://github.com/keyblues/dsh-fofatoto/releases)
 [![GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-2ea44f?style=flat-square)](package.json)
-[![DSH](https://img.shields.io/badge/DSH-0.1.7--rc.1_to_0.3.x-4D6BFE?style=flat-square)](package.json)
+[![DSH](https://img.shields.io/badge/DSH-0.1.7--rc.1_to_0.4.x-4D6BFE?style=flat-square)](package.json)
 
 **dsh-fofatoto 是专为 DeepSeek Harness（DSH）Agent 打造的零 F 点消耗 FOFA 空间测绘工作台插件。**
 内置「侦察 (`fofa_scout`) → 检索 (`fofa_query`) → 游标采集 (`fofa_collect`) → 本地二次加工 (`transform`)」完整闭环，同时提供纯本地 `icon_hash` 计算 (`fofa_icon`) 与多配置源控制中心。
@@ -57,7 +57,7 @@ flowchart LR
 
 ## 安装与配置
 
-- **运行要求**：Node.js ≥ 20，零第三方 npm 依赖，兼容 DSH `>=0.1.7-rc.1 <0.4.0-0`（含 `0.3.x`），由 `engines.dsh` 声明。
+- **运行要求**：Node.js ≥ 20，零第三方 npm 依赖，兼容 DSH `>=0.1.7-rc.1 <0.5.0-0`（含 `0.3.x` 与 `0.4.0-rc.1`；运行 DSH `0.4` 宿主需 Node.js `^24.22.3 || >=26.13.1`），由 `engines.dsh` 声明。
 - **在 DSH Web 安装**：侧栏「插件」→「添加插件」→ 输入 `dsh-fofatoto`。
 - **CLI 安装**：
 
@@ -89,13 +89,13 @@ Agent 将依次完成：
 
 ## 开发与测试
 
-### DSH 0.3 适配进度
+### DSH 0.3 / 0.4 适配进度
 
 `0.3.0-rc.1` 起，渲染器从模块记录的 `meta().stylesheets` 安装本插件的样式，插件不再自己插入 `<style>`；更旧的客户端没有这个通道，仍由插件持有的样式标签负责，卸载时一并移除。
 
 模块加载器在 0.3 中作为 `modules` 服务发布，而 Cordis 只允许访问声明在 `inject` 里的服务。因此样式分支用 `ctx.get('modules')` 读取（读取服务但不要求注入），直接读 `ctx.modules` 会触发 `cannot get property "modules" without inject` 并让整个客户端半区激活失败——`v1.0.0` 发布了这个问题，`v1.0.1` 修复。测试用带注入守卫的上下文验证，访问未注入的服务会像浏览器里一样抛错。
 
-上述检查覆盖客户端加载器与模拟的鉴权响应，桌面端整包交互验证仍待补齐。`package.json` 中的 `engines.dsh` 已按自 `v0.1.8` 起发布的范围放宽到 `>=0.1.7-rc.1 <0.4.0-0`。
+针对 `dsh-v0.4.0-rc.1`，`package.json` 中的 `engines.dsh` 已放宽到 `>=0.1.7-rc.1 <0.5.0-0`，避免 `evaluatePluginCompatibility` 跳过插件。已在独立的 `@deepseek-ai/dsh@0.4.0-rc.1` 包（Node.js `24.22.3`）上验证兼容性评估、`cordis.patch.yml` 解析、宿主 `ToolsService` / `SkillRegistry` 注册与卸载、Web 路由鉴权头校验，以及客户端 `ClientModuleSystem` 加载、`meta().stylesheets` 样式挂载与展开卡片的 `InspectButton` 渲染；桌面端整包 UI 交互验证仍待补齐。
 
 ### 本地检查
 

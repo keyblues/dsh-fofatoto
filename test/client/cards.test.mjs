@@ -163,7 +163,7 @@ async function loadClient({ modules, primitives } = {}) {
   return { registrations, dictionaries, react, definition, styles, dispose };
 }
 
-test('client: DSH 0.3 owns the stylesheet and older clients clean up their style tag', async () => {
+test('client: DSH 0.3+ owns the stylesheet and older clients clean up their style tag', async () => {
   const css = (await readFile(new URL('../../src/client/styles.css', import.meta.url), 'utf8')).replace(/\r\n/gu, '\n').trim();
   const modern = await loadClient({ modules: { activeRecords: () => [] } });
   const sheets = modern.definition.meta().stylesheets;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -214,5 +214,15 @@ test('credentials: resolves config -> credentials -> env -> fofatoto config.toml
     assert.equal((await resolveProfileKey(fakeCtx, profile)).source, 'file');
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('manifest: engines.dsh supports 0.1.7-rc.1 through 0.4.x and exports bundle/client entrypoints', async () => {
+  const pkg = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.engines?.dsh, '>=0.1.7-rc.1 <0.5.0-0');
+  assert.equal(pkg.dsh?.bundle?.patch, './cordis.patch.yml');
+  assert.equal(pkg.dsh?.client?.platform, 'web');
+  for (const key of ['.', './client', './locale/*.json', './icon']) {
+    assert.equal(typeof pkg.exports?.[key], 'string', `missing export "${key}"`);
   }
 });
