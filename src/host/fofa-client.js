@@ -16,6 +16,7 @@ import {
   clampSizeForFields,
   extractHttpStatus,
   inferDomainFromHost,
+  isIpLiteral,
   parseFieldList,
   buildUrl,
   validateStatsFields,
@@ -230,6 +231,35 @@ export function extractCostReceipt(payload, { requests = 1, fetched = 0, returne
   };
 }
 
+export function normalizeHostTarget(host) {
+  let target = String(host || '').trim();
+  if (
+    target.length >= 2 &&
+    ((target.startsWith('"') && target.endsWith('"')) || (target.startsWith("'") && target.endsWith("'")))
+  ) {
+    target = target.slice(1, -1).trim();
+  }
+  if (
+    target === '' ||
+    target === '.' ||
+    target === '..' ||
+    /["'\\/?#@\s&|()=\u0000-\u001f]/u.test(target)
+  ) {
+    throw new FofaApiError('主机参数必须是合法的 IP 或域名。');
+  }
+  if (target.startsWith('[') || target.endsWith(']')) {
+    if (!target.startsWith('[') || !target.endsWith(']')) {
+      throw new FofaApiError('主机参数必须是合法的 IP 或域名。');
+    }
+    const unwrapped = target.slice(1, -1);
+    if (!unwrapped.includes(':') || !isIpLiteral(unwrapped)) {
+      throw new FofaApiError('主机参数必须是合法的 IP 或域名。');
+    }
+    return unwrapped;
+  }
+  return target;
+}
+
 /** Simple async mutex + minimum interval rate limiter. */
 class EndpointLimiter {
   constructor(minIntervalMs) {
@@ -283,23 +313,25 @@ export function createFofaClient({ fetchImpl = globalThis.fetch } = {}) {
   }
 
   function resolveSearchIntervalMs(profile, key) {
-    const cachedAcc = accountCache.get(scopeKey(profile, key))?.value?.account;
+    const cachedAcc = readCache(accountCache, scopeKey(profile, key), ACCOUNT_CACHE_TTL_MS)?.account;
     if (isOfficialBaseUrl(profile.baseUrl) && cachedAcc) {
       const membership = membershipFor(cachedAcc.vipLevel);
       if (membership?.requestsPerSecond > 0) {
         return Math.max(200, Math.ceil(1000 / membership.requestsPerSecond));
       }
     }
-    if (!isOfficialBaseUrl(profile.baseUrl) && typeof cachedAcc?.ratePerMinute === 'number' && cachedAcc.ratePerMinute > 0) {
-      return Math.max(1000, Math.ceil(60_000 / cachedAcc.ratePerMinute));
+    const ratePerMinute = finiteNumber(cachedAcc?.ratePerMinute);
+    if (!isOfficialBaseUrl(profile.baseUrl) && ratePerMinute !== null && ratePerMinute > 0) {
+      return Math.max(1000, Math.ceil(60_000 / ratePerMinute));
     }
     return 1000;
   }
 
   function getRecommendedIntervalMs({ profile, key }) {
-    const cachedAcc = accountCache.get(scopeKey(profile, key))?.value?.account;
-    if (!isOfficialBaseUrl(profile.baseUrl) && typeof cachedAcc?.ratePerMinute === 'number' && cachedAcc.ratePerMinute > 0) {
-      return Math.ceil(60_000 / cachedAcc.ratePerMinute);
+    const cachedAcc = readCache(accountCache, scopeKey(profile, key), ACCOUNT_CACHE_TTL_MS)?.account;
+    const ratePerMinute = finiteNumber(cachedAcc?.ratePerMinute);
+    if (!isOfficialBaseUrl(profile.baseUrl) && ratePerMinute !== null && ratePerMinute > 0) {
+      return Math.ceil(60_000 / ratePerMinute);
     }
     return 0;
   }
@@ -659,9 +691,11 @@ export function createFofaClient({ fetchImpl = globalThis.fetch } = {}) {
     url.searchParams.set('fields', dimString);
 
     const limiter = getLimiter(scope, 'stats', 5000);
+    let attempts = 0;
     let out;
     try {
       out = await withRetry(policy, signal, async () => {
+        attempts += 1;
         await limiter.wait(signal);
         const { payload, httpStatus } = await fetchJson(url.toString(), {
           timeoutMs: policy.timeoutMs,
@@ -677,7 +711,7 @@ export function createFofaClient({ fetchImpl = globalThis.fetch } = {}) {
             costReceipt: extractCostReceipt(payload),
           });
         }
-        const costReceipt = extractCostReceipt(payload, { requests: 1, fetched: 0, returned: 0 });
+        const costReceipt = extractCostReceipt(payload, { requests: attempts, fetched: 0, returned: 0 });
         return {
           httpStatus,
           total: Number.isFinite(Number(payload.size)) ? Number(payload.size) : 0,
@@ -702,10 +736,7 @@ export function createFofaClient({ fetchImpl = globalThis.fetch } = {}) {
   }
 
   async function fetchHost({ profile, key, policy, host, detail = true, signal, skipCache = false }) {
-    const target = String(host || '').trim().replace(/^['"]|['"]$/gu, '');
-    if (target === '' || /[\\/?#@\s]/u.test(target)) {
-      throw new FofaApiError('主机参数必须是合法的 IP 或域名。');
-    }
+    const target = normalizeHostTarget(host);
     const gate = await assertCapability({ profile, key, policy, capability: 'host', signal });
     const scope = scopeKey(profile, key);
     const cacheKey = `${scope}|host|${hashSecret(`${target}|${detail === true}`)}`;
@@ -720,9 +751,11 @@ export function createFofaClient({ fetchImpl = globalThis.fetch } = {}) {
     url.searchParams.set('detail', detail === true ? 'true' : 'false');
 
     const limiter = getLimiter(scope, 'host', 1000);
+    let attempts = 0;
     let out;
     try {
       out = await withRetry(policy, signal, async () => {
+        attempts += 1;
         await limiter.wait(signal);
         const { payload, httpStatus } = await fetchJson(url.toString(), {
           timeoutMs: policy.timeoutMs,
@@ -738,7 +771,7 @@ export function createFofaClient({ fetchImpl = globalThis.fetch } = {}) {
             costReceipt: extractCostReceipt(payload),
           });
         }
-        const costReceipt = extractCostReceipt(payload, { requests: 1, fetched: 1, returned: 1 });
+        const costReceipt = extractCostReceipt(payload, { requests: attempts, fetched: 1, returned: 1 });
         return {
           httpStatus,
           host: text(payload.host, target),

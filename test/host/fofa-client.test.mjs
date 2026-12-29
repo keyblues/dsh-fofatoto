@@ -286,3 +286,53 @@ test('fofa-client: fetchHost sanitizes dirty array elements and respects dynamic
   await client.getAccount({ profile: relayProfile, key: 'relay-rated-key', policy: BASE_POLICY });
   assert.equal(client.getRecommendedIntervalMs({ profile: relayProfile, key: 'relay-rated-key' }), 2000);
 });
+
+test('fofa-client: fetchHost rejects traversal/injection targets and retry receipts count attempts; string ratePerMinute works', async () => {
+  const client = createFofaClient({
+    fetchImpl: async () => Response.json({ error: false, valid: true, ratePerMinute: '30', source: 'platform' }),
+  });
+  const relayProfile = { id: 'r-str', name: 'RelayStr', baseUrl: 'https://relay-str.example.test', capabilities: { host: 'auto', stats: 'auto' } };
+  for (const badHost of ['', '.', '..', 'a" || ip="1.1.1.1', '[not-ipv6]']) {
+    await assert.rejects(
+      () => client.fetchHost({ profile: relayProfile, key: 'k-1234', policy: BASE_POLICY, host: badHost }),
+      /合法的 IP 或域名/u,
+    );
+  }
+  await client.getAccount({ profile: relayProfile, key: 'k-1234', policy: BASE_POLICY });
+  assert.equal(client.getRecommendedIntervalMs({ profile: relayProfile, key: 'k-1234' }), 2000);
+
+  let statsAttempts = 0;
+  let hostAttempts = 0;
+  const retryClient = createFofaClient({
+    fetchImpl: async (url) => {
+      const p = new URL(String(url)).pathname;
+      if (p === '/api/v1/search/stats') {
+        statsAttempts += 1;
+        if (statsAttempts === 1) {
+          return Response.json({ error: true, errmsg: 'too many requests' }, { status: 429, headers: { 'retry-after': '1' } });
+        }
+        return Response.json({ error: false, size: 1, consumed_fpoint: 0, distinct: {}, aggs: {} });
+      }
+      hostAttempts += 1;
+      if (hostAttempts === 1) {
+        return Response.json({ error: true, errmsg: 'too many requests' }, { status: 429, headers: { 'retry-after': '1' } });
+      }
+      return Response.json({ error: false, host: '1.1.1.1', ip: '1.1.1.1', port: [80], consumed_fpoint: 0 });
+    },
+  });
+  const stats = await retryClient.fetchStats({
+    profile: relayProfile,
+    key: 'k-retry',
+    policy: { ...BASE_POLICY, retries: 2 },
+    query: 'port=80',
+    fields: 'port',
+  });
+  const host = await retryClient.fetchHost({
+    profile: relayProfile,
+    key: 'k-retry',
+    policy: { ...BASE_POLICY, retries: 2 },
+    host: '[2001:db8::1]',
+  });
+  assert.equal(stats.costReceipt.requests, 2);
+  assert.equal(host.costReceipt.requests, 2);
+});

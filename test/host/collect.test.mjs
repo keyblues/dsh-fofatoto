@@ -1232,3 +1232,129 @@ test('collect P1 & P2: stops coarse-dedup spin loop with dedup-saturated and val
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('collect: heavy-field and low-cap relays compute maxBatchesPerQuery from effective pageSizeCap', async (t) => {
+  const opts = await localCollection(t);
+  const totalRows = 140;
+  const rows = Array.from({ length: totalRows }, (_, i) => ({
+    host: `cap-${i}.example.test`,
+    ip: `192.0.2.${(i % 250) + 1}`,
+    port: 443,
+    protocol: 'https',
+    body: `b-${i}`,
+    lastupdatetime: new Date(Date.UTC(2026, 10, 20, 12, 0, 5) - i * 10_000).toISOString().slice(0, 19).replace('T', ' '),
+  }));
+  const client = {
+    getCachedMaxExportRows: () => 10,
+    searchPage: async (args) => fixturePage(args, rows),
+  };
+  const out = await startCollect({
+    ...opts,
+    client,
+    policy: { ...POLICY, allowHighTierFields: true },
+    args: { query: QUERY, fields: 'host,body', limit: totalRows, format: 'jsonl' },
+  });
+  assert.equal(out.written, totalRows);
+  assert.equal(out.stoppedReason, 'complete');
+  assert.ok(out.batches > 13, `expected >13 batches, got ${out.batches}`);
+});
+
+test('collect: multi-query limit at exact completion advances to next query and fill<1 completes at limit', async (t) => {
+  const opts = await localCollection(t);
+  const q1Rows = [
+    { host: 'q1-1.example.test', ip: '192.0.2.1', lastupdatetime: '2026-11-20 10:00:00' },
+  ];
+  const q2Rows = [
+    { host: 'q2-1.example.test', ip: '192.0.2.2', lastupdatetime: '2026-11-20 09:00:00' },
+  ];
+  const seenQueries = [];
+  const client = {
+    searchPage: async (args) => {
+      seenQueries.push(args.query);
+      const rows = args.query.includes('q2') ? q2Rows : q1Rows;
+      return fixturePage(args, rows);
+    },
+  };
+  const start = await startCollect({
+    ...opts,
+    client,
+    args: { queries: ['title="q1"', 'title="q2"'], fields: 'host', limit: 1, format: 'jsonl' },
+  });
+  assert.equal(start.written, 1);
+  assert.equal(start.stoppedReason, 'limit');
+  assert.equal(start.resumable, true);
+  assert.equal(start.nextBefore, null);
+
+  const resumed = await resumeCollect({
+    ...opts,
+    client,
+    args: { jobId: start.jobId, limit: 5 },
+  });
+  assert.equal(resumed.written, 2);
+  assert.equal(resumed.stoppedReason, 'complete');
+  assert.deepEqual(seenQueries, ['title="q1"', 'title="q2"']);
+
+  const fillClient = {
+    searchPage: async (args) => fixturePage(args, q1Rows.concat(q2Rows)),
+  };
+  const filled = await startCollect({
+    ...opts,
+    client: fillClient,
+    args: { query: QUERY, fields: 'host', limit: 1, fill: 0.5, format: 'jsonl' },
+  });
+  assert.equal(filled.written, 1);
+  assert.equal(filled.partial, false);
+  assert.equal(filled.stoppedReason, 'complete');
+});
+
+test('collect: cached hour precision blocks single-hour overflow without extra probe', async (t) => {
+  const opts = await localCollection(t);
+  const key = 'cached-hour-overflow';
+  const rows = Array.from({ length: 120 }, (_, i) => [
+    `h-${i}.example.test`,
+    '2026-11-19 01:12:34',
+  ]);
+  const { client, requests } = hourlyFixtureClient(rows, { cachedCap: 50 });
+  client.setCursorPrecision({ profile: PROFILE, key, precision: 'hour' });
+  const result = await startCollect({
+    ...opts,
+    client,
+    key,
+    args: { query: QUERY, fields: 'host', limit: 100, format: 'jsonl' },
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(result.written, 50);
+  assert.equal(result.stoppedReason, 'cursor-boundary');
+  assert.equal(result.resumable, false);
+  const manifest = JSON.parse(await readFile(result.metaPath, 'utf8'));
+  assert.equal(manifest.cursorBoundary, '2026-11-19 01:00:00');
+});
+
+test('collect: transform handles missing source file, deduplicates columns/dedupBy, and trims filter.port', async (t) => {
+  const opts = await localCollection(t);
+  const client = { searchPage: async (args) => fixturePage(args) };
+  const started = await startCollect({
+    ...opts,
+    client,
+    args: { query: QUERY, fields: 'ip,port', limit: 5, format: 'jsonl' },
+  });
+  const transformed = await transformDataset({
+    ...opts,
+    args: {
+      jobId: started.jobId,
+      fields: 'ip,ip,port',
+      dedupBy: 'ip,ip',
+      filter: { port: ' 443 ' },
+      format: 'jsonl',
+    },
+  });
+  assert.equal(transformed.fields, 'ip,port');
+  assert.equal(transformed.dedupBy, 'ip');
+  assert.equal(transformed.written, 1);
+
+  await unlink(started.path);
+  await assert.rejects(
+    () => transformDataset({ ...opts, args: { jobId: started.jobId } }),
+    /原输出文件不存在/u,
+  );
+});

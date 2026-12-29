@@ -61,13 +61,21 @@ test('fields: apiFieldsFor strips url and ensures components; clampSizeForFields
 test('fields: pure-JS IP literal, domain inference, buildUrl, and extractHttpStatus', () => {
   assert.equal(isIpLiteral('1.2.3.4'), true);
   assert.equal(isIpLiteral('[2001:db8::1]'), true);
+  assert.equal(isIpLiteral('dead:8080'), false);
+  assert.equal(isIpLiteral('cafe:443'), false);
   assert.equal(isIpLiteral('example.com'), false);
   assert.equal(inferDomainFromHost('https://sub.example.com:8443/login'), 'sub.example.com');
   assert.equal(inferDomainFromHost('1.2.3.4:8080'), '');
 
+  assert.equal(buildUrl({ url: '  https://saved.example.com/app  ' }), 'https://saved.example.com/app');
   assert.equal(buildUrl({ host: 'a.example.com', port: 443, protocol: 'https' }), 'https://a.example.com');
   assert.equal(buildUrl({ host: 'a.example.com', port: 8443, protocol: '' }), 'https://a.example.com:8443');
   assert.equal(buildUrl({ host: 'http://a.example.com:8080', port: 8080 }), 'http://a.example.com:8080');
+  assert.equal(buildUrl({ host: 'ssh://a.example.com:22', port: 22, protocol: 'ssh' }), 'ssh://a.example.com:22');
+  assert.equal(buildUrl({ host: '1.2.3.4:80', port: 80, protocol: 'https' }), 'https://1.2.3.4:80');
+  assert.equal(buildUrl({ host: '1.2.3.4:80', port: 80, protocol: 'tcp' }), 'tcp://1.2.3.4:80');
+  assert.equal(buildUrl({ host: '2001:db8::1', port: 443, protocol: 'https' }), 'https://[2001:db8::1]');
+  assert.equal(buildUrl({ host: '2001:db8::1', port: 8443, protocol: 'https' }), 'https://[2001:db8::1]:8443');
 
   const header = 'HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 302 Found\r\nServer: nginx';
   assert.equal(extractHttpStatus(header), '302');

@@ -10,6 +10,14 @@ import { cardNote, clip, detailsCard, fieldList, hasValue, profileLabel, profile
 
 const h = React.createElement;
 
+function reasonLabel(t, reason, fallback = '') {
+  const code = typeof reason === 'string' && reason.trim() !== '' ? reason.trim() : fallback;
+  if (!code) return '';
+  const key = `tool.reason.${code}`;
+  const label = t(key);
+  return label === key ? code : label;
+}
+
 export function collectHead(t, model) {
   if (model.action === 'list') {
     const jobs = Array.isArray(model.jobs) ? model.jobs : [];
@@ -40,7 +48,7 @@ export function renderCollectBody({ t, model, openFile, copiedKey, onCopy }) {
             'div',
             { className: 'fft_detailsHeading' },
             h('span', { className: 'fft_detailsText fft_mono' }, j.jobId),
-            h('span', { className: 'fft_detailsBadge', 'data-tone': j.partial ? 'warning' : 'success' }, t(`tool.reason.${j.stoppedReason}`) || j.stoppedReason),
+            h('span', { className: 'fft_detailsBadge', 'data-tone': j.partial ? 'warning' : 'success' }, reasonLabel(t, j.stoppedReason)),
           ),
           fieldList([
             (j.profileName || j.profileId)
@@ -87,7 +95,7 @@ export function renderCollectBody({ t, model, openFile, copiedKey, onCopy }) {
         h(
           'span',
           { className: 'fft_detailsBadge', 'data-tone': reasonTone },
-          t(`tool.reason.${model.stoppedReason}`) || model.stoppedReason || 'complete',
+          reasonLabel(t, model.stoppedReason, 'complete'),
         ),
       ),
       model.action === 'transform' ? null : h(
@@ -134,7 +142,8 @@ export function renderCollectBody({ t, model, openFile, copiedKey, onCopy }) {
 
   const nodes = [detailsCard(items)];
   if (model.sourcePartial) {
-    const reason = model.sourceStoppedReason ? ` (${t(`tool.reason.${model.sourceStoppedReason}`)})` : '';
+    const label = reasonLabel(t, model.sourceStoppedReason);
+    const reason = label ? ` (${label})` : '';
     nodes.push(cardNote(t('tool.sourcePartial') + reason, 'warn'));
   }
   if (model.missingKeyRows) nodes.push(cardNote(`${t('tool.missingKeyRows')} · ${model.missingKeyRows}`, 'warn'));

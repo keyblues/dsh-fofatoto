@@ -140,7 +140,7 @@ function expandIpv6(ip) {
 
 /** Resolve hostname via DNS and return pinned public IP `{ address, family }`, blocking private/SSRF targets. */
 async function resolvePinnedPublicAddress(hostname, dnsLookup) {
-  const cleanHost = hostname.replace(/^\[|\]$/gu, '').toLowerCase();
+  const cleanHost = hostname.replace(/^\[|\]$/gu, '').replace(/\.+$/u, '').toLowerCase();
   if (cleanHost === 'localhost' || cleanHost.endsWith('.localhost') || cleanHost.endsWith('.local') || cleanHost.endsWith('.internal')) {
     throw new Error('拒绝访问本地或内网域名。');
   }
@@ -190,6 +190,7 @@ function requestPinnedUrl(urlObj, pinned, maxBytes, timeoutMs, signal) {
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
 
     const transport = urlObj.protocol === 'https:' ? https : http;
+    const cleanHost = urlObj.hostname.replace(/^\[|\]$/gu, '');
     req = transport.request(
       {
         protocol: urlObj.protocol,
@@ -197,7 +198,7 @@ function requestPinnedUrl(urlObj, pinned, maxBytes, timeoutMs, signal) {
         port: urlObj.port || (urlObj.protocol === 'https:' ? 443 : 80),
         path: `${urlObj.pathname}${urlObj.search}`,
         method: 'GET',
-        servername: isIP(urlObj.hostname) === 0 ? urlObj.hostname : undefined,
+        servername: isIP(cleanHost) === 0 ? cleanHost : undefined,
         headers: {
           host: urlObj.host,
           'user-agent': 'dsh-fofatoto/1.0',
@@ -215,6 +216,10 @@ function requestPinnedUrl(urlObj, pinned, maxBytes, timeoutMs, signal) {
         }
         const chunks = [];
         let total = 0;
+        res.on('error', finishReject);
+        res.on('close', () => {
+          if (!res.complete) finishReject(new Error('响应连接提前中断'));
+        });
         res.on('data', (chunk) => {
           total += chunk.length;
           if (total > maxBytes) {
@@ -264,16 +269,23 @@ async function fetchSafeUrl(startUrl, maxBytes, timeoutMs, dnsLookup, httpFetche
 
 /** Extract highest-priority `<link rel=...icon... href=...>` from HTML. */
 export function extractFaviconHref(html) {
-  const links = [...String(html || '').matchAll(/<link\b([^>]+)>/giu)];
+  const links = [...String(html || '').matchAll(/<link\b((?:"[^"]*"|'[^']*'|[^>"'])+)>/giu)];
   let bestHref = '';
   let bestRank = Infinity;
   for (const match of links) {
     const attrs = match[1];
-    const relMatch = /\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/iu.exec(attrs);
-    const hrefMatch = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/iu.exec(attrs);
-    if (!relMatch || !hrefMatch) continue;
-    const rel = (relMatch[1] ?? relMatch[2] ?? relMatch[3] ?? '').toLowerCase().split(/\s+/u);
-    const rawHref = (hrefMatch[1] ?? hrefMatch[2] ?? hrefMatch[3] ?? '').trim();
+    let relValue;
+    let hrefValue;
+    const attrPattern = /\b([a-z][a-z0-9-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/giu;
+    for (const attrMatch of attrs.matchAll(attrPattern)) {
+      const name = attrMatch[1].toLowerCase();
+      const val = attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? '';
+      if (name === 'rel' && relValue === undefined) relValue = val;
+      else if (name === 'href' && hrefValue === undefined) hrefValue = val;
+    }
+    if (relValue === undefined || hrefValue === undefined) continue;
+    const rel = relValue.toLowerCase().split(/\s+/u);
+    const rawHref = hrefValue.trim();
     const href = rawHref
       .replace(/&amp;/giu, '&')
       .replace(/&#38;/giu, '&')
@@ -292,11 +304,24 @@ export function extractFaviconHref(html) {
 }
 
 function decodeDataUri(uri) {
-  const match = /^data:([^;,]+)?(;base64)?,(.*)$/isu.exec(uri);
+  const match = /^data:([^,]*),(.*)$/su.exec(uri);
   if (!match) throw new Error('无效的 data URI 图标');
-  const isBase64 = Boolean(match[2]);
-  const payload = match[3];
-  const buf = isBase64 ? Buffer.from(payload, 'base64') : Buffer.from(decodeURIComponent(payload), 'utf8');
+  const parts = match[1].split(';').map((part) => part.trim().toLowerCase());
+  const isBase64 = parts.slice(1).includes('base64');
+  const payload = match[2];
+  if (payload.length > MAX_ICON_BYTES * 3) throw new Error('图标超过大小限制');
+  let buf;
+  if (isBase64) {
+    buf = Buffer.from(payload, 'base64');
+  } else {
+    let decoded = payload;
+    try {
+      decoded = decodeURIComponent(payload);
+    } catch (error) {
+      if (!(error instanceof URIError)) throw error;
+    }
+    buf = Buffer.from(decoded, 'utf8');
+  }
   if (buf.length > MAX_ICON_BYTES) throw new Error('图标超过大小限制');
   return buf;
 }
@@ -331,7 +356,7 @@ function looksLikeNetworkTarget(clean) {
     }
   }
   if (isIP(hostPart) !== 0) return true;
-  const lowered = hostPart.toLowerCase();
+  const lowered = hostPart.replace(/\.+$/u, '').toLowerCase();
   if (
     lowered === 'localhost' ||
     lowered.endsWith('.localhost') ||
@@ -385,6 +410,7 @@ export async function resolveIcon({
       throw new Error(`目标 "${clean}" 是目录而非图标文件，请指定具体的图标文件路径。`);
     }
     if (st?.isFile()) {
+      if (st.size > MAX_ICON_BYTES) throw new Error('本地图标文件超过 5MB 上限。');
       const buf = await readFile(candidatePath);
       if (buf.length > MAX_ICON_BYTES) throw new Error('本地图标文件超过 5MB 上限。');
       const hashed = computeIconHash(buf);
@@ -429,7 +455,7 @@ export async function resolveIcon({
             let candidateBody;
             let candidateSource;
             let contentType;
-            if (href.startsWith('data:')) {
+            if (/^data:/iu.test(href)) {
               candidateBody = decodeDataUri(href);
               candidateSource = 'data:uri';
               contentType = href.slice(5).split(/[;,]/u, 1)[0];

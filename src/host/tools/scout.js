@@ -5,12 +5,13 @@
  */
 
 import { MAX_SCOUT_COUNT_QUERIES, STATS_FIELDS } from '../../shared/constants.js';
-import { isIpLiteral } from '../../shared/fields.js';
+import { isIpLiteral, validateStatsFields } from '../../shared/fields.js';
 import { validateQuery } from '../../shared/query-lint.js';
 import { text } from '../config.js';
 import { MISSING_KEY_MESSAGE, resolveProfileKey } from '../credentials.js';
-import { CapabilityUnsupportedError, explainApiError } from '../fofa-client.js';
+import { CapabilityUnsupportedError, explainApiError, normalizeHostTarget } from '../fofa-client.js';
 import { computeLocalStats, renderScout } from '../formatters.js';
+import { scalarOrNull } from '../membership.js';
 import { COST_RECEIPT_SCHEMA, makeProfileSummary, PROFILE_SUMMARY_SCHEMA, scalarOrNullSchema, tagProfileError } from './schema-helpers.js';
 
 function countScoutFallback(rows, total, dims) {
@@ -207,6 +208,7 @@ export function createScoutTool({ ctx, store, client }) {
               recordCost(res.costReceipt, res.cached);
               items.push({ query: lint.normalized, ok: true, total: res.total });
             } catch (err) {
+              if (exec?.signal?.aborted) throw err;
               cachedAll = false;
               recordCost(err?.costReceipt);
               items.push({ query: lint.normalized, ok: false, total: 0, error: explainApiError(err, resolvedKey) });
@@ -253,7 +255,7 @@ export function createScoutTool({ ctx, store, client }) {
             };
           } catch (err) {
             if (err instanceof CapabilityUnsupportedError && allowFallback) {
-              const dims = requestedDims.split(',').map((s) => s.trim()).filter(Boolean);
+              const dims = validateStatsFields(requestedDims).valid;
               const fallbackFields = [...new Set(['ip', 'port', 'protocol', 'title', 'country', ...dims.filter((d) => d !== 'asset_type')])];
               const page = await client.searchPage({
                 profile,
@@ -281,9 +283,10 @@ export function createScoutTool({ ctx, store, client }) {
           }
         }
 
-        // mode === 'host'
-        const target = text(args?.host);
-        if (target === '') throw new Error('mode=host 时请提供目标 IP 或域名。');
+        if (mode !== 'host') {
+          throw new Error(`不支持的侦察模式：${mode}`);
+        }
+        const target = normalizeHostTarget(text(args?.host));
         try {
           const profileRes = await client.fetchHost({
             profile,
@@ -339,7 +342,10 @@ export function createScoutTool({ ctx, store, client }) {
             let countryCode = '';
             for (const r of page.rows) {
               if (!firstIp && r.ip) firstIp = String(r.ip);
-              if (asn === null && r.asn) asn = r.asn;
+              if (asn === null) {
+                const parsedAsn = scalarOrNull(r.asn);
+                if (parsedAsn !== null && parsedAsn !== '') asn = parsedAsn;
+              }
               if (!org && r.org) org = String(r.org);
               if (!countryName && r.country_name) countryName = String(r.country_name);
               if (!countryCode && r.country) countryCode = String(r.country);

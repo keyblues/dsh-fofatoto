@@ -55,15 +55,20 @@ export function mountReconSkill(ctx) {
     if (skills === undefined || typeof skills?.register !== 'function') return;
     try {
       hostCtx.effect(
-        () =>
-          skills.register({
+        () => {
+          const dispose = skills.register({
             name: 'fofa-recon',
             description: 'FOFA 授权资产测绘与盘点、台账核对、快照变化分析、额度与 F 点核查、已有数据集去重导出。Authorized FOFA asset inventory, snapshot comparison and local dataset review.',
             whenToUse: '用于核对自有或授权资产的 FOFA 记录、解释统计与覆盖差异、复用 jobId 加工数据，或检查导出进度和消耗。',
             source: 'bundled',
             provider: 'dsh-fofatoto',
             content: SKILL_CONTENT,
-          }),
+          });
+          return () => {
+            mounted = false;
+            if (typeof dispose === 'function') dispose();
+          };
+        },
         'dsh-fofatoto: fofa-recon skill',
       );
       mounted = true;

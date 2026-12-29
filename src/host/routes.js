@@ -6,6 +6,7 @@
 import {
   CAPABILITY_MODES,
   DEFAULT_BASE_URL,
+  DEFAULT_FIELDS,
   FIELD_PRESETS,
   GUARD_HEADER,
   ROUTE_PREFIX,
@@ -41,30 +42,49 @@ function sendJson(res, status, value) {
   res.end(body);
 }
 
+function optionalNumber(value, fallback) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let settled = false;
+    const finishResolve = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    const finishReject = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
     req.on('data', (chunk) => {
+      if (settled) return;
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
-        reject(new Error('请求体过大'));
+        finishReject(new Error('请求体过大'));
         req.destroy();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (settled) return;
       const raw = Buffer.concat(chunks).toString('utf8').trim();
-      if (raw === '') return resolve({});
+      if (raw === '') return finishResolve({});
       try {
         const parsed = JSON.parse(raw);
-        resolve(parsed !== null && typeof parsed === 'object' ? parsed : {});
+        finishResolve(parsed !== null && typeof parsed === 'object' ? parsed : {});
       } catch {
-        reject(new Error('请求体不是合法 JSON'));
+        finishReject(new Error('请求体不是合法 JSON'));
       }
     });
-    req.on('error', reject);
+    req.on('error', finishReject);
   });
 }
 
@@ -159,6 +179,10 @@ async function updateProfile(ctx, store, client, body) {
     },
   });
 
+  if (profile.accountEndpoint !== '') {
+    expandAccountEndpoint({ template: profile.accountEndpoint }, baseUrl, 'redacted');
+  }
+
   const apiKey = text(body.apiKey);
   let previousKey = '';
   if (apiKey !== '') {
@@ -223,12 +247,12 @@ export function registerRoutes({ ctx, webServer, store, client }) {
             policy: {
               ...draft.policy,
               defaultPreset: Object.hasOwn(FIELD_PRESETS, body.defaultPreset) ? body.defaultPreset : draft.policy.defaultPreset,
-              defaultFields: typeof body.defaultFields === 'string' && body.defaultFields.trim() !== '' ? body.defaultFields.trim() : draft.policy.defaultFields,
+              defaultFields: typeof body.defaultFields === 'string' ? (body.defaultFields.trim() || DEFAULT_FIELDS) : draft.policy.defaultFields,
               outputDir: typeof body.outputDir === 'string' ? body.outputDir.trim() : draft.policy.outputDir,
-              maxCollectRows: body.maxCollectRows !== undefined ? Number(body.maxCollectRows) : draft.policy.maxCollectRows,
-              maxCollectSeconds: body.maxCollectSeconds !== undefined ? Number(body.maxCollectSeconds) : draft.policy.maxCollectSeconds,
-              rateLimitSeconds: body.rateLimitSeconds !== undefined ? Number(body.rateLimitSeconds) : draft.policy.rateLimitSeconds,
-              cacheTtlSeconds: body.cacheTtlSeconds !== undefined ? Number(body.cacheTtlSeconds) : draft.policy.cacheTtlSeconds,
+              maxCollectRows: optionalNumber(body.maxCollectRows, draft.policy.maxCollectRows),
+              maxCollectSeconds: optionalNumber(body.maxCollectSeconds, draft.policy.maxCollectSeconds),
+              rateLimitSeconds: optionalNumber(body.rateLimitSeconds, draft.policy.rateLimitSeconds),
+              cacheTtlSeconds: optionalNumber(body.cacheTtlSeconds, draft.policy.cacheTtlSeconds),
               allowFullHistory: typeof body.allowFullHistory === 'boolean' ? body.allowFullHistory : draft.policy.allowFullHistory,
               allowHighTierFields: typeof body.allowHighTierFields === 'boolean' ? body.allowHighTierFields : draft.policy.allowHighTierFields,
             },
@@ -259,7 +283,9 @@ export function registerRoutes({ ctx, webServer, store, client }) {
               capabilities: body.capabilities,
             })
           : store.getProfile(rawId || config.activeProfile);
-        const baseUrl = normalizeBaseUrl(text(body.baseUrl, baseProfile.baseUrl), '');
+        const baseUrl = isDraftNew
+          ? normalizeBaseUrl(body.baseUrl, '')
+          : normalizeBaseUrl(text(body.baseUrl, baseProfile.baseUrl), '');
         const accountEndpoint = typeof body.accountEndpoint === 'string' ? body.accountEndpoint.trim() : baseProfile.accountEndpoint;
         const testCaps = {
           host: CAPABILITY_MODES.includes(body.capabilities?.host) ? body.capabilities.host : baseProfile.capabilities.host,

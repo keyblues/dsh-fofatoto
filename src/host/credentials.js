@@ -29,7 +29,7 @@ export async function readFofatotoKey(path) {
   }
 
   // Try JSON first.
-  const trimmed = raw.trim();
+  const trimmed = raw.replace(/^\uFEFF/u, '').trim();
   if (trimmed.startsWith('{')) {
     try {
       const parsed = JSON.parse(trimmed);
@@ -45,12 +45,25 @@ export async function readFofatotoKey(path) {
   }
 
   // Minimal TOML scanner for fofatoto `config.toml`: finds `key = "..."` in top-level or FOFA `[[accounts]]`.
-  const lines = raw.split(/\r?\n/u);
+  const lines = raw.replace(/^\uFEFF/u, '').split(/\r?\n/u);
   let section = 'root';
   let candidateProvider = 'fofa';
   let candidateKey = '';
   for (const line of lines) {
-    const clean = line.replace(/#.*$/u, '').trim();
+    const trimmedLine = line.trim();
+    if (trimmedLine === '' || trimmedLine.startsWith('#')) continue;
+    const kv = /^([A-Za-z0-9_]+)\s*=\s*(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?$/u.exec(trimmedLine);
+    if (kv) {
+      const k = kv[1].toLowerCase();
+      const v = text(kv[2] ?? kv[3]);
+      if (section === 'root' && k === 'key' && v !== '') return v;
+      if (section.includes('accounts')) {
+        if (k === 'provider') candidateProvider = v.toLowerCase();
+        if (k === 'key') candidateKey = v;
+      }
+      continue;
+    }
+    const clean = trimmedLine.replace(/#.*$/u, '').trim();
     if (clean === '') continue;
     if (clean.startsWith('[[')) {
       if (candidateProvider === 'fofa' && candidateKey !== '') return candidateKey;
@@ -65,15 +78,6 @@ export async function readFofatotoKey(path) {
       candidateProvider = '';
       candidateKey = '';
       continue;
-    }
-    const kv = /^([A-Za-z0-9_]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/u.exec(clean);
-    if (!kv) continue;
-    const k = kv[1].toLowerCase();
-    const v = text(kv[2] ?? kv[3]);
-    if (section === 'root' && k === 'key' && v !== '') return v;
-    if (section.includes('accounts')) {
-      if (k === 'provider') candidateProvider = v.toLowerCase();
-      if (k === 'key') candidateKey = v;
     }
   }
   if (candidateProvider === 'fofa' && candidateKey !== '') return candidateKey;

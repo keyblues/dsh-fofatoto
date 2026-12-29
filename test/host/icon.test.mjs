@@ -172,9 +172,44 @@ test('icon: resolves bare local filename in baseDir, decodes HTML &amp; with /fa
 
     // Bare localhost, bare private IP, directory path, and nonexistent file produce clean errors (never raw EISDIR/ENOENT)
     await assert.rejects(() => resolveIcon({ target: 'localhost' }), /拒绝访问本地或内网域名/);
+    await assert.rejects(() => resolveIcon({ target: 'localhost.' }), /拒绝访问本地或内网域名/);
     await assert.rejects(() => resolveIcon({ target: '10.0.0.1' }), /拒绝访问非公网 IP 地址/);
     await assert.rejects(() => resolveIcon({ target: dir }), /是目录而非图标文件/);
     await assert.rejects(() => resolveIcon({ target: './definitely_missing_icon_file' }), /未找到本地图标文件/);
+
+    // Oversized local file rejected before reading into memory
+    const bigFile = join(dir, 'big.ico');
+    await writeFile(bigFile, Buffer.alloc(5 * 1024 * 1024 + 1));
+    await assert.rejects(() => resolveIcon({ target: bigFile }), /超过 5MB 上限/);
+
+    // data: URIs with charset params and unencoded % inside inline SVG decode cleanly
+    const svgEncoded = 'data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%2F%3E';
+    const svgEncodedRes = await resolveIcon({
+      target: 'https://data-encoded.example.test',
+      dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      httpFetcher: async (urlObj) => ({
+        status: 200,
+        contentType: 'text/html',
+        body: Buffer.from(`<link rel="icon" href="${svgEncoded}">`),
+        finalUrl: urlObj.toString(),
+      }),
+    });
+    assert.equal(svgEncodedRes.source, 'data:uri');
+    assert.equal(svgEncodedRes.iconHash, computeIconHash(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')).iconHash);
+
+    const svgRaw = 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="100%"></svg>';
+    const svgRawRes = await resolveIcon({
+      target: 'https://data-raw.example.test',
+      dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      httpFetcher: async (urlObj) => ({
+        status: 200,
+        contentType: 'text/html',
+        body: Buffer.from(`<link rel="icon" href='${svgRaw}'>`),
+        finalUrl: urlObj.toString(),
+      }),
+    });
+    assert.equal(svgRawRes.source, 'data:uri');
+    assert.equal(svgRawRes.iconHash, computeIconHash(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="100%"></svg>')).iconHash);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

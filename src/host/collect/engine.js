@@ -11,7 +11,15 @@
 import { mkdir, unlink } from 'node:fs/promises';
 import { basename, isAbsolute, join, resolve as resolvePath } from 'node:path';
 import { COLLECT_FORMATS, MAX_COLLECT_ROWS_CAP, MAX_SEARCH_SIZE } from '../../shared/constants.js';
-import { appendMissingFields, buildUrl, parseFieldList, resolveRequestedFields, suggestField } from '../../shared/fields.js';
+import {
+  appendMissingFields,
+  buildUrl,
+  clampSizeForFields,
+  parseFieldList,
+  resolveRequestedFields,
+  suggestField,
+  uniqueFields,
+} from '../../shared/fields.js';
 import { expandBatchQueries, validateQuery } from '../../shared/query-lint.js';
 import { clampNumber, text } from '../config.js';
 import { resolveOfficialFieldTier } from '../membership.js';
@@ -135,10 +143,17 @@ function jobStopReason(job) {
 
 function isJobResumable(job) {
   if (!job || job.partial !== true || job.format === 'json' || unverifiedBoundary(job)) return false;
+  if (job.stoppedReason === 'tier-limit') return false;
   if (['running', 'upstream-error', 'time-budget', 'fpoint-guard'].includes(job.stoppedReason)) return true;
   const hasCursor = typeof job.currentBefore === 'string' && job.currentBefore !== '';
-  const hasMoreQueries = Array.isArray(job.queries) && Number(job.queryIndex || 0) + 1 < job.queries.length;
-  return hasCursor || hasMoreQueries;
+  const queryIndex = Number(job.queryIndex || 0);
+  const hasMoreQueries = Array.isArray(job.queries) && queryIndex + 1 < job.queries.length;
+  const hasUnstartedQuery = Array.isArray(job.queries)
+    && queryIndex < job.queries.length
+    && (!job.currentBefore || job.currentBefore === '')
+    && Array.isArray(job.totalsByQuery)
+    && job.totalsByQuery[queryIndex] === null;
+  return hasCursor || hasMoreQueries || hasUnstartedQuery;
 }
 
 function parseLimitArg(rawLimit) {
@@ -241,11 +256,12 @@ async function runCollection({
   let consecutiveClean = 0;
 
   const targetLimit = limit > 0 ? Math.min(limit, policy.maxCollectRows) : policy.maxCollectRows;
-  const maxBatchesPerQuery = Math.ceil(targetLimit / MAX_SEARCH_SIZE) + 12;
   const relayMaxRows = client.getCachedMaxExportRows?.({ profile, key });
-  const pageSizeCap = Number.isSafeInteger(relayMaxRows) && relayMaxRows > 0
+  const rawPageSizeCap = Number.isSafeInteger(relayMaxRows) && relayMaxRows > 0
     ? Math.min(MAX_SEARCH_SIZE, relayMaxRows)
     : MAX_SEARCH_SIZE;
+  const pageSizeCap = clampSizeForFields(rawPageSizeCap, allNeeded);
+  const maxBatchesPerQuery = Math.ceil(targetLimit / pageSizeCap) + 12;
   let cursorPrecision = typeof client.getCursorPrecision === 'function'
     ? client.getCursorPrecision({ profile, key })
     : null;
@@ -394,7 +410,13 @@ async function runCollection({
         }
         if (queryTotal === 0) {
           manifest.currentBefore = '';
-          await saveCheckpoint(outputDir, { ...manifest, written: sink.count, partial, stoppedReason });
+          manifest.boundaryOverlap = 0;
+          await saveCheckpoint(outputDir, {
+            ...manifest,
+            written: sink.count,
+            partial: qIdx + 1 < manifest.queries.length,
+            stoppedReason: 'running',
+          });
           continue;
         }
         queryNewTarget = Math.max(1, Math.min(jobRemaining(), Math.floor(queryTotal * fill)));
@@ -560,8 +582,12 @@ async function runCollection({
 
         if (epoch !== null) {
           if (cursorPrecision === 'hour') {
-            nextBefore = nextHourCursor(epoch);
-            nextOverlap = batchMinHourCount;
+            if (pageMayBeIncomplete && needsContinuation && batchMinHourCount >= pageSizeCap) {
+              blockedBoundary = true;
+            } else {
+              nextBefore = nextHourCursor(epoch);
+              nextOverlap = batchMinHourCount;
+            }
           } else if (cursorPrecision === 'second' || !hourBoundary) {
             nextBefore = formatFofaTime(epoch + 1000);
             nextOverlap = batchMinCount;
@@ -599,8 +625,9 @@ async function runCollection({
         }
 
         if (blockedBoundary) {
-          manifest.cursorBoundary = batchMinTime;
-          manifest.warnings.push('无法确认整点 ' + batchMinTime + ' 的记录已取齐，已保留当前结果，此断点不可续拉。');
+          const boundaryLabel = hourBoundary || epoch === null ? batchMinTime : formatFofaTime(floorHourEpoch(epoch));
+          manifest.cursorBoundary = boundaryLabel;
+          manifest.warnings.push('无法确认整点 ' + boundaryLabel + ' 的记录已取齐，已保留当前结果，此断点不可续拉。');
           partial = true;
           if (!fpointTripped) stoppedReason = 'cursor-boundary';
         }
@@ -630,9 +657,16 @@ async function runCollection({
         });
 
         if (newRows >= targetLimit) {
-          const moreInCurrent = (queryTotal !== null && currentQueryWritten < queryTotal)
-            || (!exhaustedByServer && !pageFullyDelivered);
+          const moreInCurrent = !reachedQueryTarget && (
+            (queryTotal !== null && currentQueryWritten < queryTotal)
+            || (!exhaustedByServer && !pageFullyDelivered)
+          );
           const moreQueries = qIdx + 1 < manifest.queries.length;
+          if (!moreInCurrent && moreQueries) {
+            manifest.queryIndex = qIdx + 1;
+            manifest.currentBefore = '';
+            manifest.boundaryOverlap = 0;
+          }
           stoppedReason = moreInCurrent || moreQueries ? 'limit' : 'complete';
           partial = stoppedReason === 'limit';
           break;
@@ -995,7 +1029,15 @@ export async function transformDataset({ ctx, policy, profileCount = 1, args, ex
   }
 
   const startedAt = Date.now();
-  const sourceRows = await readDatasetRows(manifest.path, manifest.format);
+  let sourceRows;
+  try {
+    sourceRows = await readDatasetRows(manifest.path, manifest.format);
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      throw new Error('采集作业的原输出文件不存在。请恢复原文件或新建采集作业。');
+    }
+    throw error;
+  }
   const availableCols = new Set([
     ...(Array.isArray(manifest.columns) ? manifest.columns : []),
     ...(sourceRows[0] && typeof sourceRows[0] === 'object' ? Object.keys(sourceRows[0]) : []),
@@ -1009,8 +1051,9 @@ export async function transformDataset({ ctx, policy, profileCount = 1, args, ex
   }).join(', ');
 
   const filter = args.filter && typeof args.filter === 'object' ? args.filter : {};
+  const filterPort = filter.port !== undefined && filter.port !== null ? String(filter.port).trim() : '';
   const filterColumnMap = [
-    ['port', 'port', filter.port !== undefined && filter.port !== null && String(filter.port) !== ''],
+    ['port', 'port', filterPort !== ''],
     ['protocol', 'protocol', typeof filter.protocol === 'string' && filter.protocol.trim() !== ''],
     ['country', 'country', typeof filter.country === 'string' && filter.country.trim() !== ''],
     ['ip', 'ip', typeof filter.ip === 'string' && filter.ip.trim() !== ''],
@@ -1023,22 +1066,22 @@ export async function transformDataset({ ctx, policy, profileCount = 1, args, ex
     }
   }
 
-  const outColumns = parseFieldList(args.fields);
+  const outColumns = uniqueFields(parseFieldList(args.fields));
   const missingOut = outColumns.filter((col) => !isAvailableCol(col));
   if (missingOut.length > 0) {
     throw new Error(`transform fields 包含源数据集不存在的字段：${describeMissing(missingOut)}。源数据集可用列：${availableList}`);
   }
   const targetColumns = outColumns.length > 0 ? outColumns : [...manifest.columns];
 
-  const dedupFields = parseFieldList(args.dedupBy ?? args.dedup);
+  const dedupFields = uniqueFields(parseFieldList(args.dedupBy ?? args.dedup));
   const missingDedup = dedupFields.filter((col) => !isAvailableCol(col));
   if (missingDedup.length > 0) {
     throw new Error(`transform dedupBy 包含源数据集不存在的字段：${describeMissing(missingDedup)}（防止键全空导致塌缩为 1 行）。源数据集可用列：${availableList}`);
   }
 
   let filtered = sourceRows.filter((row) => {
-    if (filter.port !== undefined && filter.port !== null && String(filter.port) !== '') {
-      if (String(row.port ?? '') !== String(filter.port)) return false;
+    if (filterPort !== '') {
+      if (String(row.port ?? '').trim() !== filterPort) return false;
     }
     if (typeof filter.protocol === 'string' && filter.protocol.trim() !== '') {
       if (String(row.protocol ?? '').toLowerCase() !== filter.protocol.trim().toLowerCase()) return false;

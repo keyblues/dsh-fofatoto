@@ -735,3 +735,24 @@ test('client: legacy clipboard fallback only reports a successful copy', async (
   assert.deepEqual(textsOf(button()), ['已复制']);
   assert.equal(removed, 2);
 });
+
+test('client: CollectCard falls back cleanly for missing or unknown stoppedReason', async () => {
+  const { registrations, react } = await loadClient();
+  const card = registrations.find((r) => r.options.key === 'fofa_collect').component;
+  const show = (meta) => mount(react, card, {
+    toolName: 'fofa_collect',
+    phase: 'result',
+    block: { meta: { kind: 'collect', ...meta } },
+  }).expanded();
+
+  const missingTree = show({ action: 'start', jobId: 'job_missing', written: 1, total: 1, partial: false });
+  assert.equal(textsOf(missingTree).join(' ').includes('tool.reason.'), false);
+  assert.ok(textsOf(missingTree).includes('完成'));
+
+  const unknownTree = show({ action: 'start', jobId: 'job_unknown', written: 1, total: 2, partial: true, stoppedReason: 'custom-stop' });
+  assert.equal(textsOf(unknownTree).join(' ').includes('tool.reason.'), false);
+  assert.ok(textsOf(unknownTree).includes('custom-stop'));
+
+  const listTree = show({ action: 'list', totalJobs: 1, jobs: [{ jobId: 'j1', written: 1, format: 'jsonl', query: 'port=80' }] });
+  assert.equal(textsOf(listTree).join(' ').includes('tool.reason.'), false);
+});

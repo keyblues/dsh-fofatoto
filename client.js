@@ -440,10 +440,13 @@ __def("shared/fields", (exports, __req) => {
     if (/^\d{1,3}(?:\.\d{1,3}){3}$/u.test(s)) {
       return s.split('.').every((part) => Number(part) >= 0 && Number(part) <= 255);
     }
-    if (s.includes(':') && /^[0-9a-fA-F:]+(?:\.\d{1,3}(?:\.\d{1,3}){3})?$/u.test(s)) {
+    if (!s.includes(':')) return false;
+    try {
+      new URL(`http://[${s}]`);
       return true;
+    } catch {
+      return false;
     }
-    return false;
   }
 
   /** Infer a domain/hostname from `host` when FOFA returns an empty `domain` column (IP literals return `''`). */
@@ -463,15 +466,20 @@ __def("shared/fields", (exports, __req) => {
   /** Synthesize a full HTTP/HTTPS/protocol URL from row columns. */
   function buildUrl(row) {
     if (row === null || typeof row !== 'object') return '';
-    if (typeof row.url === 'string' && row.url.trim() !== '') return row.url;
+    if (typeof row.url === 'string' && row.url.trim() !== '') return row.url.trim();
     const host = row.host === undefined || row.host === null ? '' : String(row.host).trim();
     if (host === '') return '';
-    if (host.startsWith('http://') || host.startsWith('https://')) return host;
+    if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(host)) return host;
+    let formattedHost = host;
     let hostHasPort = false;
-    try {
-      hostHasPort = new URL(`http://${host}`).port !== '';
-    } catch {
-      hostHasPort = false;
+    if (host.includes(':') && !host.startsWith('[') && isIpLiteral(host)) {
+      formattedHost = `[${host}]`;
+    } else {
+      try {
+        hostHasPort = new URL(`http://${formattedHost}`).port !== '' || new URL(`https://${formattedHost}`).port !== '';
+      } catch {
+        hostHasPort = false;
+      }
     }
     const port = row.port === undefined || row.port === null ? '' : String(row.port).trim();
     let protocol = row.protocol === undefined || row.protocol === null ? '' : String(row.protocol).trim().toLowerCase();
@@ -479,11 +487,11 @@ __def("shared/fields", (exports, __req) => {
     if (protocol.includes(',')) protocol = protocol.split(',')[0].trim();
     if (!hostHasPort && port !== '') {
       if ((protocol === 'http' && port === '80') || (protocol === 'https' && port === '443')) {
-        return `${protocol}://${host}`;
+        return `${protocol}://${formattedHost}`;
       }
-      return `${protocol}://${host}:${port}`;
+      return `${protocol}://${formattedHost}:${port}`;
     }
-    return `${protocol}://${host}`;
+    return `${protocol}://${formattedHost}`;
   }
 
   /** Extract final HTTP status code from raw response header (skipping interim 1xx status lines). */
@@ -2768,6 +2776,14 @@ __def("client/cards/CollectCard", (exports, __req) => {
 
   const h = React.createElement;
 
+  function reasonLabel(t, reason, fallback = '') {
+    const code = typeof reason === 'string' && reason.trim() !== '' ? reason.trim() : fallback;
+    if (!code) return '';
+    const key = `tool.reason.${code}`;
+    const label = t(key);
+    return label === key ? code : label;
+  }
+
   function collectHead(t, model) {
     if (model.action === 'list') {
       const jobs = Array.isArray(model.jobs) ? model.jobs : [];
@@ -2798,7 +2814,7 @@ __def("client/cards/CollectCard", (exports, __req) => {
               'div',
               { className: 'fft_detailsHeading' },
               h('span', { className: 'fft_detailsText fft_mono' }, j.jobId),
-              h('span', { className: 'fft_detailsBadge', 'data-tone': j.partial ? 'warning' : 'success' }, t(`tool.reason.${j.stoppedReason}`) || j.stoppedReason),
+              h('span', { className: 'fft_detailsBadge', 'data-tone': j.partial ? 'warning' : 'success' }, reasonLabel(t, j.stoppedReason)),
             ),
             fieldList([
               (j.profileName || j.profileId)
@@ -2845,7 +2861,7 @@ __def("client/cards/CollectCard", (exports, __req) => {
           h(
             'span',
             { className: 'fft_detailsBadge', 'data-tone': reasonTone },
-            t(`tool.reason.${model.stoppedReason}`) || model.stoppedReason || 'complete',
+            reasonLabel(t, model.stoppedReason, 'complete'),
           ),
         ),
         model.action === 'transform' ? null : h(
@@ -2892,7 +2908,8 @@ __def("client/cards/CollectCard", (exports, __req) => {
 
     const nodes = [detailsCard(items)];
     if (model.sourcePartial) {
-      const reason = model.sourceStoppedReason ? ` (${t(`tool.reason.${model.sourceStoppedReason}`)})` : '';
+      const label = reasonLabel(t, model.sourceStoppedReason);
+      const reason = label ? ` (${label})` : '';
       nodes.push(cardNote(t('tool.sourcePartial') + reason, 'warn'));
     }
     if (model.missingKeyRows) nodes.push(cardNote(`${t('tool.missingKeyRows')} · ${model.missingKeyRows}`, 'warn'));

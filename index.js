@@ -20,7 +20,13 @@ function mountRoutesWhenReady(ctx, store, client) {
     if (webServer === undefined || typeof webServer.register !== 'function') return;
     mounted = true;
     hostCtx.effect(
-      () => registerRoutes({ ctx: hostCtx, webServer, store, client }),
+      () => {
+        const dispose = registerRoutes({ ctx: hostCtx, webServer, store, client });
+        return () => {
+          mounted = false;
+          if (typeof dispose === 'function') dispose();
+        };
+      },
       'dsh-fofatoto: settings routes',
     );
   };

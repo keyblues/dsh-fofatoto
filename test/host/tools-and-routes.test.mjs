@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { GUARD_HEADER, TOOL_NAMES } from '../../src/shared/constants.js';
 import { readDatasetRows, saveCheckpoint } from '../../src/host/collect/checkpoint.js';
 import { createConfigStore } from '../../src/host/config.js';
-import { createFofaClient, extractCostReceipt } from '../../src/host/fofa-client.js';
+import { CapabilityUnsupportedError, createFofaClient, extractCostReceipt } from '../../src/host/fofa-client.js';
 import { registerRoutes } from '../../src/host/routes.js';
 import { mountReconSkill } from '../../src/host/skill.js';
 import { createCollectTool } from '../../src/host/tools/collect.js';
@@ -728,4 +728,120 @@ test('routes: /state, /profile, /policy, and /test enforce guard header and mana
   assert.equal(errJson.ok, false);
   assert.equal(errJson.msg.includes('super-secret-relay-key'), false);
   assert.match(errJson.msg, /<REDACTED>/);
+
+  // /policy clearing defaultFields restores DEFAULT_FIELDS and ignores null numeric fields
+  const policyClearRes = makeMockRes();
+  await mountedHandler(
+    makeMockReq('POST', '/plugins/dsh-fofatoto/policy', { [GUARD_HEADER]: '1' }, {
+      defaultFields: '   ',
+      maxCollectRows: null,
+      cacheTtlSeconds: '',
+    }),
+    policyClearRes,
+  );
+  assert.equal(policyClearRes.json().ok, true);
+  assert.equal(policyClearRes.json().policy.defaultFields, 'host,ip,port,protocol,title');
+  assert.equal(policyClearRes.json().policy.maxCollectRows, 12345);
+
+  // /profile rejects invalid accountEndpoint template BEFORE mutating credentials or profiles
+  const beforeCredsCount = creds.size;
+  const beforeProfilesCount = store.get().profiles.length;
+  const badTplRes = makeMockRes();
+  await mountedHandler(
+    makeMockReq('POST', '/plugins/dsh-fofatoto/profile', { [GUARD_HEADER]: '1' }, {
+      action: 'save',
+      name: 'Bad Template',
+      baseUrl: 'https://relay-tpl.example.test',
+      accountEndpoint: 'not-a-valid-url',
+      apiKey: 'should-not-be-written',
+    }),
+    badTplRes,
+  );
+  assert.equal(badTplRes.json().ok, false);
+  assert.match(badTplRes.json().error, /账号信息接口模板/);
+  assert.equal(creds.size, beforeCredsCount);
+  assert.equal(store.get().profiles.length, beforeProfilesCount);
+
+  // /test with creatingNew: true and empty baseUrl rejects cleanly instead of defaulting to official
+  const emptyUrlTest = makeMockRes();
+  await mountedHandler(
+    makeMockReq('POST', '/plugins/dsh-fofatoto/test', { [GUARD_HEADER]: '1' }, {
+      creatingNew: true,
+      baseUrl: '   ',
+      apiKey: 'draft-key-123456',
+    }),
+    emptyUrlTest,
+  );
+  assert.equal(emptyUrlTest.json().ok, false);
+  assert.match(emptyUrlTest.json().msg, /接口地址不合法/);
+});
+
+test('scout: count aborts cleanly, host fallback validates target and handles IPv6, and skill re-registers after dispose', async () => {
+  const ctx = {};
+  const store = createConfigStore(ctx, {
+    apiKey: 'fixture-key',
+    baseUrl: 'https://relay.example.test',
+    capabilities: { host: 'disabled', stats: 'disabled' },
+  });
+  let countCalls = 0;
+  let lastQuery = '';
+  const controller = new AbortController();
+  const client = {
+    async fetchHost() {
+      throw new CapabilityUnsupportedError('host', 'disabled');
+    },
+    async fetchStats() {
+      throw new CapabilityUnsupportedError('stats', 'disabled');
+    },
+    async searchPage({ query, fields }) {
+      countCalls += 1;
+      lastQuery = query;
+      lastFields = fields;
+      if (query === 'title="abort"') {
+        controller.abort(new Error('user aborted'));
+        throw new Error('user aborted');
+      }
+      return { total: 1, size: 100, rows: [{ ip: '2001:db8::1', asn: '15169', port: '443', protocol: 'https' }], cached: false, fpointTripped: false, costReceipt: extractCostReceipt({ consumed_fpoint: 0 }) };
+    },
+  };
+  let lastFields = '';
+  const scout = createScoutTool({ ctx, store, client });
+  await assert.rejects(
+    () => scout.execute({ mode: 'count', queries: ['title="abort"', 'title="never"'] }, { signal: controller.signal }),
+    /user aborted/u,
+  );
+  assert.equal(countCalls, 1);
+
+  await assert.rejects(
+    () => scout.execute({ mode: 'host', host: 'a" || ip="1.1.1.1' }),
+    /合法的 IP 或域名/u,
+  );
+  const hostRes = await scout.execute({ mode: 'host', host: '[2001:db8::1]' });
+  assert.equal(lastQuery, 'ip="2001:db8::1"');
+  assert.equal(hostRes.asn, '15169');
+
+  const statsRes = await scout.execute({ mode: 'stats', query: 'title="ok"', fields: ' port , port , invalid_dim ' });
+  assert.equal(statsRes.usedFallback, true);
+  assert.equal(lastFields.includes('invalid_dim'), false);
+  assert.deepEqual(Object.keys(statsRes.aggs), ['port']);
+
+  // mountReconSkill resets mounted flag when disposed so hot-reload can re-register
+  const disposers = [];
+  let registrations = 0;
+  let injectCb;
+  const skillCtx = {
+    inject: (_deps, cb) => { injectCb = cb; },
+    effect: (fn) => { disposers.push(fn()); },
+    get: (name) => name === 'skills' ? {
+      register: () => {
+        registrations += 1;
+        return () => {};
+      },
+    } : undefined,
+  };
+  mountReconSkill(skillCtx);
+  assert.equal(registrations, 1);
+  disposers.pop()();
+  injectCb(skillCtx);
+  assert.equal(registrations, 2);
 });

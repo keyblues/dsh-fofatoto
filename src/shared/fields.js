@@ -274,10 +274,13 @@ export function isIpLiteral(hostname) {
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/u.test(s)) {
     return s.split('.').every((part) => Number(part) >= 0 && Number(part) <= 255);
   }
-  if (s.includes(':') && /^[0-9a-fA-F:]+(?:\.\d{1,3}(?:\.\d{1,3}){3})?$/u.test(s)) {
+  if (!s.includes(':')) return false;
+  try {
+    new URL(`http://[${s}]`);
     return true;
+  } catch {
+    return false;
   }
-  return false;
 }
 
 /** Infer a domain/hostname from `host` when FOFA returns an empty `domain` column (IP literals return `''`). */
@@ -297,15 +300,20 @@ export function inferDomainFromHost(host) {
 /** Synthesize a full HTTP/HTTPS/protocol URL from row columns. */
 export function buildUrl(row) {
   if (row === null || typeof row !== 'object') return '';
-  if (typeof row.url === 'string' && row.url.trim() !== '') return row.url;
+  if (typeof row.url === 'string' && row.url.trim() !== '') return row.url.trim();
   const host = row.host === undefined || row.host === null ? '' : String(row.host).trim();
   if (host === '') return '';
-  if (host.startsWith('http://') || host.startsWith('https://')) return host;
+  if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(host)) return host;
+  let formattedHost = host;
   let hostHasPort = false;
-  try {
-    hostHasPort = new URL(`http://${host}`).port !== '';
-  } catch {
-    hostHasPort = false;
+  if (host.includes(':') && !host.startsWith('[') && isIpLiteral(host)) {
+    formattedHost = `[${host}]`;
+  } else {
+    try {
+      hostHasPort = new URL(`http://${formattedHost}`).port !== '' || new URL(`https://${formattedHost}`).port !== '';
+    } catch {
+      hostHasPort = false;
+    }
   }
   const port = row.port === undefined || row.port === null ? '' : String(row.port).trim();
   let protocol = row.protocol === undefined || row.protocol === null ? '' : String(row.protocol).trim().toLowerCase();
@@ -313,11 +321,11 @@ export function buildUrl(row) {
   if (protocol.includes(',')) protocol = protocol.split(',')[0].trim();
   if (!hostHasPort && port !== '') {
     if ((protocol === 'http' && port === '80') || (protocol === 'https' && port === '443')) {
-      return `${protocol}://${host}`;
+      return `${protocol}://${formattedHost}`;
     }
-    return `${protocol}://${host}:${port}`;
+    return `${protocol}://${formattedHost}:${port}`;
   }
-  return `${protocol}://${host}`;
+  return `${protocol}://${formattedHost}`;
 }
 
 /** Extract final HTTP status code from raw response header (skipping interim 1xx status lines). */

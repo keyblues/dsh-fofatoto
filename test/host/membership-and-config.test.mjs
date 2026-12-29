@@ -191,6 +191,14 @@ test('credentials: resolves config -> credentials -> env -> fofatoto config.toml
     await writeFile(jsonPath, JSON.stringify({ key: 'from-json-key' }), 'utf8');
     assert.equal(await readFofatotoKey(jsonPath), 'from-json-key');
 
+    const bomJsonPath = join(dir, 'bom.json');
+    await writeFile(bomJsonPath, '\uFEFF' + JSON.stringify({ key: 'from-bom-json-key' }), 'utf8');
+    assert.equal(await readFofatotoKey(bomJsonPath), 'from-bom-json-key');
+
+    const hashTomlPath = join(dir, 'hash.toml');
+    await writeFile(hashTomlPath, '[[accounts]]\nprovider = "fofa"\nkey = "abc#def123" # inline comment\n', 'utf8');
+    assert.equal(await readFofatotoKey(hashTomlPath), 'abc#def123');
+
     const creds = new Map();
     const fakeCtx = {
       get: (n) => (n === 'credentials' ? {
